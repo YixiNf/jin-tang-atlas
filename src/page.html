@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f9f4e8">
+<title>晋唐舆图 · 西晋平吴至贞观一统</title>
+<meta name="description" content="一幅可以按月翻阅的两晋南北朝历史地图。从西晋平吴到唐贞观二年平朔方，追随州郡与山河的兴替。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='8' fill='%23a53524'/%3E%3Ctext x='32' y='50' font-size='45' font-family='serif' text-anchor='middle' fill='%23ffeed3'%3E晋%3C/text%3E%3C/svg%3E">
+<style>/* atlas-style */</style>
+</head>
+<body>
+<svg aria-hidden="true" style="position:absolute;width:0;height:0" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<symbol id="i-layers" viewBox="0 0 24 24"><path d="M2 8 12 3 22 8 12 13 2 8ZM2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
+<symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 22V3m0 1c5-4 9 4 15 0v11c-6 4-10-4-15 0"/><path d="m9 7 5 3-5 2z" fill="currentColor" stroke-width=".6"/></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6C10 4 4 3 2 5v14c2-2 8-1 10 1 2-2 8-3 10-1V5c-2-2-8-1-10 1v14M6 9l3 .6M15 9.6l3-.6M6 13l3 .6M15 13.6l3-.6"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 11h2v6m-2 0h4m-2-10v.4" stroke-width="2.1"/></symbol>
+<symbol id="i-music" viewBox="0 0 24 24"><path d="M9 17V5l12-2v12M9 9l12-2"/><ellipse cx="6" cy="17.5" rx="3" ry="2.6"/><ellipse cx="18" cy="15.5" rx="3" ry="2.6"/></symbol>
+<symbol id="i-soundoff" viewBox="0 0 24 24"><path d="M9 17v-5m0-6V5l12-2v12M2 2l20 20M12 8.5l9-1.5"/><ellipse cx="6" cy="17.5" rx="3" ry="2.6"/><path d="M16.5 13.4A3 2.6 0 1 1 21 15.5"/></symbol>
+<symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+<symbol id="i-contract" viewBox="0 0 24 24"><path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/></symbol>
+<symbol id="i-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+<symbol id="i-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="m5 15 7-7 7 7"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.8"/></symbol>
+<symbol id="i-external" viewBox="0 0 24 24"><path d="M10 5H4v15h15v-6m-9 0L20 4m-7 0h7v7"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+<symbol id="i-center" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.7"/><circle cx="12" cy="12" r="2.4"/><path d="M12 1v5m0 12v5M1 12h5m12 0h5"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke-width="1" d="M6 4a1 1 0 0 1 1.6-.8L21 11a1.15 1.15 0 0 1 0 2L7.6 21A1 1 0 0 1 6 20Z"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M5.5 4h4.6v16H5.5ZM14 4h4.5v16H14Z"/></symbol>
+<symbol id="i-prev" viewBox="0 0 24 24"><path d="M5 5v14M18 5l-9 7 9 7Z" fill="currentColor"/></symbol>
+<symbol id="i-next" viewBox="0 0 24 24"><path d="M19 5v14M6 5l9 7-9 7Z" fill="currentColor"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 6 6"/></symbol>
+<symbol id="i-date" viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v13H3V7a2 2 0 0 1 2-2ZM8 3v4m8-4v4M3 10h18m-14 5h3m4 0h2"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 3"/></symbol>
+<symbol id="i-return" viewBox="0 0 24 24"><path d="M3 11h12a5 5 0 0 1 0 10h-3M9 5l-6 6 6 6"/></symbol>
+<symbol id="i-quill" viewBox="0 0 24 24"><path d="M4 16 17 3l4 4-13 13-5 1ZM14 6l4 4"/></symbol>
+</defs>
+</svg>
+<img id="relief" alt="" src="@@terrain@@" hidden>
+<div id="atlas">
+<header id="mast">
+  <div class="wordmark"><span class="seal" aria-hidden="true"><span>山</span><span>河</span><span>纪</span><span>事</span></span><h1>晋唐舆图</h1></div>
+  <div class="period"><strong>两晋南北朝 · 隋唐之际</strong><span>公元 280 年 <i></i> 628 年</span></div>
+  <nav aria-label="地图工具">
+    <button id="show-scenes" data-panel="scenes"><svg><use href="#i-flag"/></svg><span>局势</span></button>
+    <button id="show-index" aria-label="大事年表" data-panel="index"><svg><use href="#i-book"/></svg><span>大事年表</span></button>
+    <button id="show-layers" data-panel="layers"><svg><use href="#i-layers"/></svg><span>图层</span></button>
+    <b class="rule"></b>
+    <button id="audio" title="开启配乐" aria-label="开启配乐" aria-pressed="false"><svg><use href="#i-soundoff"/></svg></button>
+    <button id="about" data-panel="about" title="图说与史料" aria-label="图说与史料"><svg><use href="#i-info"/></svg></button>
+    <button id="full" title="全屏" aria-label="全屏"><svg><use href="#i-expand"/></svg></button>
+  </nav>
+</header>
+<main id="map">
+  <canvas id="land" aria-hidden="true"></canvas>
+  <canvas id="map-canvas" aria-label="疆域地图，可拖动和缩放，点选州郡查看沿革" tabindex="0"></canvas>
+  <div id="map-shade"></div>
+  <nav id="views" class="paper" aria-label="区域视角"></nav>
+  <div id="compass" aria-hidden="true">
+    <b>北</b>
+    <svg viewBox="0 0 58 64">
+      <circle cx="29" cy="33" r="19" stroke-width="1"/>
+      <circle cx="29" cy="33" r="16" stroke-width=".5" stroke-dasharray="1 4"/>
+      <path d="M3 33H55M29 1V64M15 19l28 28m0-28L15 47" stroke-width=".6"/>
+      <path d="m29 3 7 32-7-4-7 4z" fill="var(--red)"/><path d="m29 60-6-23 6-4 6 4z" fill="var(--brown)"/>
+      <path fill="#fff3cc" stroke-width=".5" d="M29 3v28l-7 4zM29 33v27l6-23z"/>
+    </svg>
+  </div>
+  <div id="area-tip" hidden></div>
+  <div id="markers"></div>
+  <aside id="card" class="paper" aria-label="当前时局">
+    <div id="card-head">
+      <button id="fold" class="mini" title="收起大事卡" aria-label="收起大事卡"><svg><use href="#i-up"/></svg></button>
+      <button id="cal" class="open-date" title="跳转年月">
+        <span id="era-name"></span>
+        <span class="big-date"><strong id="year">280</strong><span>年</span><b id="month">三月</b><svg><use href="#i-quill"/></svg></span>
+        <span id="reign"></span>
+      </button>
+      <button id="rulers" data-panel="powers" title="查看当时各政权与君主"></button>
+    </div>
+    <section id="story">
+      <div class="divider"><i></i></div>
+      <div id="event-info"></div>
+      <div id="art" aria-hidden="true"></div>
+      <div id="card-controls">
+        <button id="locate" title="定位事件"><svg><use href="#i-pin"/></svg><span>事件地点</span></button>
+        <div class="pager">
+          <button id="earlier" aria-label="上一件大事"><svg><use href="#i-left"/></svg></button>
+          <button id="event-count" aria-label="事件目录"></button>
+          <button id="later" aria-label="下一件大事"><svg><use href="#i-right"/></svg></button>
+        </div>
+      </div>
+    </section>
+  </aside>
+  <div id="zoom" class="paper">
+    <button id="in" title="放大" aria-label="放大地图"><svg><use href="#i-plus"/></svg></button>
+    <button id="out" title="缩小" aria-label="缩小地图"><svg><use href="#i-minus"/></svg></button>
+    <button id="reset" title="复位视角" aria-label="复位视角"><svg><use href="#i-center"/></svg></button>
+  </div>
+  <div id="key" aria-label="图例"></div>
+  <div id="scale"></div>
+  <div id="intro" hidden><div class="scene-banner"><div id="scene-text"></div><button id="skip">跳过序幕 <svg><use href="#i-right"/></svg></button></div></div>
+</main>
+<footer id="transport">
+  <div id="controls">
+    <div class="buttons">
+      <button id="prev" aria-label="上个月" title="上个月  ←"><svg><use href="#i-prev"/></svg></button>
+      <button id="play" aria-label="播放" title="播放  空格"><svg><use href="#i-play"/></svg></button>
+      <button id="next" aria-label="下个月" title="下个月  →"><svg><use href="#i-next"/></svg></button>
+    </div>
+    <div id="timing">
+      <button id="speed" title="调整速度" aria-label="播放速度" aria-expanded="false">1×</button>
+      <button id="adaptive" aria-pressed="true" title="让大事停留更久"><svg><use href="#i-clock"/></svg><span>随事减速</span></button>
+      <div id="speed-list" class="paper" hidden></div>
+    </div>
+  </div>
+  <div id="tracks">
+    <div id="overview">
+      <div id="epochs" aria-label="时代分段"></div>
+      <div id="longline"><canvas id="chronicle"></canvas><input type="range" step="1" id="year-track" aria-label="通史时间轴"></div>
+    </div>
+    <div id="detail"><button class="open-date" id="read-date" title="精确跳转"></button><div id="ruler" role="slider" aria-label="逐月时间尺" tabindex="0"><canvas id="months"></canvas></div></div>
+    <div id="steps" hidden><div class="step-head"><button id="exit"><svg><use href="#i-return"/></svg>返回通史</button><strong id="step-name"></strong><button id="step-list">全部节点 <svg><use href="#i-book"/></svg></button></div><div id="beat-track"></div></div>
+  </div>
+</footer>
+</div>
+<dialog id="panel">
+  <div class="panel-head"><h2 id="panel-title"></h2><button id="close" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+  <div id="panel-content"></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<script>/* atlas-script */</script>
+<!-- font licenses -->
+</body>
+</html>

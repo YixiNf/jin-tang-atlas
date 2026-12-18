@@ -1,0 +1,173 @@
+name: 发布晋唐舆图
+run-name: 发布 ${{ inputs.version }} · ${{ inputs.target }} · ${{ github.actor }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 版本标签（例如 v1 或 v1.1）
+        required: true
+        type: string
+      target:
+        description: 发布目标
+        type: choice
+        options:
+          - 全部发布
+          - GitHub Pages
+          - GitHub Release
+        default: 全部发布
+        required: true
+      create_tag:
+        description: 从本次 main 提交创建新标签（仅限发布 Release）
+        type: boolean
+        default: false
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  package:
+    name: 核对版本并构建单页
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.site.outputs.commit }}
+      manifest: ${{ steps.site.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 核对 main、标签和离线文件
+        id: site
+        env:
+          CREATE_TAG: ${{ inputs.create_tag }}
+          TARGET: ${{ inputs.target }}
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main || ! "$VERSION" =~ ^v[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            echo "::error::请从 main 运行并填写版本标签，例如 v1 或 v1.1。"
+            exit 1
+          fi
+          if commit=$(git rev-parse --verify --quiet "refs/tags/$VERSION^{commit}"); then
+            if ! git merge-base --is-ancestor "$commit" "$GITHUB_SHA"; then
+              echo "::error::标签指向的提交不在 main 的历史中。"
+              exit 1
+            fi
+            git checkout --detach "$commit"
+          elif [[ "$CREATE_TAG" == true && "$TARGET" != 'GitHub Pages' ]]; then
+            commit="$GITHUB_SHA"
+          else
+            echo "::error::标签不存在。发布新版本请勾选创建新标签。"
+            exit 1
+          fi
+          python3 tools/build.py
+          if ! git diff --quiet -- index.html; then
+            echo "::error::源码与离线版不一致。请重新构建并提交 index.html。"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/site"
+          cp index.html "$RUNNER_TEMP/site/"
+          hash=$(sha256sum index.html | cut -d' ' -f1)
+          jq -cn --arg version "$VERSION" --arg commit "$commit" --arg hash "$hash" \
+            '{version:$version,commit:$commit,indexSha256:$hash}' > "$RUNNER_TEMP/site/version.json"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "manifest=$(cat "$RUNNER_TEMP/site/version.json")" >> "$GITHUB_OUTPUT"
+          echo "[$VERSION · $commit]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$commit)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ runner.temp }}/site
+
+  release:
+    name: 发布 GitHub Release
+    if: inputs.target != 'GitHub Pages'
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.package.outputs.commit }}
+          persist-credentials: false
+      - name: 发布离线版并核对下载文件
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MANIFEST: ${{ needs.package.outputs.manifest }}
+          CREATE_TAG: ${{ inputs.create_tag }}
+        shell: bash
+        run: |
+          commit=$(jq -r .commit <<< "$MANIFEST")
+          hash=$(jq -r .indexSha256 <<< "$MANIFEST")
+          file="jin-tang-atlas-$VERSION.html"
+          cp index.html "$file"
+          printf '%s  %s\n' "$hash" "$file" | sha256sum --check
+          printf '%s\n' "$MANIFEST" > version.json
+          if [[ "$CREATE_TAG" == true ]] && ! gh api "repos/$GH_REPO/git/ref/tags/$VERSION" --silent; then
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$VERSION" -f sha="$commit" --silent
+          fi
+          remote=$(gh api "repos/$GH_REPO/commits/refs/tags/$VERSION" --jq .sha)
+          test "$remote" = "$commit"
+          if ! gh release view "$VERSION" >/dev/null 2>&1; then
+            notes="releases/$VERSION.md"
+            if [[ ! -f "$notes" ]]; then
+              notes="$RUNNER_TEMP/notes.md"
+              printf '[在线浏览](https://yixinf.github.io/jin-tang-atlas/) · 下载下方 HTML 文件可离线浏览。\n' > "$notes"
+            fi
+            gh release create "$VERSION" --verify-tag --title "晋唐舆图 · ${VERSION^^}" \
+              --notes-file "$notes" "$file" version.json
+          fi
+          gh release download "$VERSION" --pattern "$file" --pattern version.json --dir "$RUNNER_TEMP/release"
+          cmp version.json "$RUNNER_TEMP/release/version.json"
+          printf '%s  %s\n' "$hash" "$RUNNER_TEMP/release/$file" | sha256sum --check
+          echo "[离线版 $VERSION]($GITHUB_SERVER_URL/$GH_REPO/releases/tag/$VERSION) 已核对。" >> "$GITHUB_STEP_SUMMARY"
+
+  pages:
+    name: 发布 GitHub Pages
+    needs: [package, release]
+    if: >-
+      !cancelled() && needs.package.result == 'success' &&
+      (inputs.target == 'GitHub Pages' ||
+      (inputs.target == '全部发布' && needs.release.result == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: 核对线上版本与首页
+        env:
+          SITE_URL: ${{ steps.deployment.outputs.page_url }}
+          MANIFEST: ${{ needs.package.outputs.manifest }}
+        shell: bash
+        run: |
+          site="${SITE_URL%/}"
+          hash=$(jq -r .indexSha256 <<< "$MANIFEST")
+          for attempt in {1..24}; do
+            check="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$attempt"
+            if curl -fsSL --max-time 15 "$site/version.json?verify=$check" -o version.json &&
+               [[ "$(cat version.json)" == "$MANIFEST" ]] &&
+               curl -fsSL --max-time 25 "$site/?verify=$check" -o index.html &&
+               printf '%s  index.html\n' "$hash" | sha256sum --check; then
+              echo "[在线地图]($site/) 已核对 $VERSION，首页与离线版一致。" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 8
+          done
+          echo "::error::线上版本或首页与本次发布不一致。"
+          exit 1
