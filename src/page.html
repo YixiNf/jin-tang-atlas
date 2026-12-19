@@ -36,7 +36,6 @@
 <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
 <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 6 6"/></symbol>
 <symbol id="i-date" viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v13H3V7a2 2 0 0 1 2-2ZM8 3v4m8-4v4M3 10h18m-14 5h3m4 0h2"/></symbol>
-<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 3"/></symbol>
 <symbol id="i-return" viewBox="0 0 24 24"><path d="M3 11h12a5 5 0 0 1 0 10h-3M9 5l-6 6 6 6"/></symbol>
 <symbol id="i-quill" viewBox="0 0 24 24"><path d="M4 16 17 3l4 4-13 13-5 1ZM14 6l4 4"/></symbol>
 </defs>
@@ -51,7 +50,10 @@
     <button id="show-index" aria-label="大事年表" data-panel="index"><svg><use href="#i-book"/></svg><span>大事年表</span></button>
     <button id="show-layers" data-panel="layers"><svg><use href="#i-layers"/></svg><span>图层</span></button>
     <b class="rule"></b>
-    <button id="audio" title="开启配乐" aria-label="开启配乐" aria-pressed="false"><svg><use href="#i-soundoff"/></svg></button>
+    <div class="music-tool">
+      <div id="welcome" tabindex="-1" role="button" aria-label="收起蒙层"></div>
+      <button id="audio" aria-label="关闭配乐" aria-pressed="true"><svg><use href="#i-music"/></svg></button>
+    </div>
     <button id="about" data-panel="about" title="图说与史料" aria-label="图说与史料"><svg><use href="#i-info"/></svg></button>
     <button id="full" title="全屏" aria-label="全屏"><svg><use href="#i-expand"/></svg></button>
   </nav>
@@ -81,11 +83,12 @@
         <span class="big-date"><strong id="year">280</strong><span>年</span><b id="month">三月</b><svg><use href="#i-quill"/></svg></span>
         <span id="reign"></span>
       </button>
-      <button id="rulers" data-panel="powers" title="查看当时各政权与君主"></button>
+      <div id="rulers" role="group" aria-label="当时的政权与君主"></div>
     </div>
     <section id="story">
       <div class="divider"><i></i></div>
       <div id="event-info"></div>
+      <div id="cast"></div>
       <div id="art" aria-hidden="true"></div>
       <div id="card-controls">
         <button id="locate" title="定位事件"><svg><use href="#i-pin"/></svg><span>事件地点</span></button>
@@ -97,6 +100,8 @@
       </div>
     </section>
   </aside>
+  <details id="field-sketch" class="paper" hidden><summary></summary><div></div></details>
+  <nav id="factions" class="paper" aria-label="本幕阵营"></nav>
   <div id="zoom" class="paper">
     <button id="in" title="放大" aria-label="放大地图"><svg><use href="#i-plus"/></svg></button>
     <button id="out" title="缩小" aria-label="缩小地图"><svg><use href="#i-minus"/></svg></button>
@@ -104,7 +109,7 @@
   </div>
   <div id="key" aria-label="图例"></div>
   <div id="scale"></div>
-  <div id="intro" hidden><div class="scene-banner"><div id="scene-text"></div><button id="skip">跳过序幕 <svg><use href="#i-right"/></svg></button></div></div>
+  <div id="intro" hidden><div class="scene-banner"><i aria-hidden="true"></i><div id="scene-text"></div><button id="skip">跳过序幕 <svg><use href="#i-right"/></svg></button></div></div>
 </main>
 <footer id="transport">
   <div id="controls">
@@ -113,11 +118,8 @@
       <button id="play" aria-label="播放" title="播放  空格"><svg><use href="#i-play"/></svg></button>
       <button id="next" aria-label="下个月" title="下个月  →"><svg><use href="#i-next"/></svg></button>
     </div>
-    <div id="timing">
-      <button id="speed" title="调整速度" aria-label="播放速度" aria-expanded="false">1×</button>
-      <button id="adaptive" aria-pressed="true" title="让大事停留更久"><svg><use href="#i-clock"/></svg><span>随事减速</span></button>
-      <div id="speed-list" class="paper" hidden></div>
-    </div>
+    <button id="speed" title="调整速度" aria-label="播放速度" aria-controls="speed-list" aria-expanded="false">1×</button>
+    <div id="speed-list" class="paper" hidden></div>
   </div>
   <div id="tracks">
     <div id="overview">
@@ -136,5 +138,6 @@
 <div id="toast" role="status" hidden></div>
 <script>/* atlas-script */</script>
 <!-- font licenses -->
+<!-- atlas-music -->
 </body>
 </html>

@@ -1,4 +1,4 @@
-"""Assemble the complete, offline edition with Python 3, no package install."""
+"""Build the web page and the self-contained offline edition with Python 3."""
 from collections import Counter
 from pathlib import Path
 import base64
@@ -103,7 +103,12 @@ def courts(sites):
         locations=timed(seats)
         for t,place in locations:
             if place and place not in sites:raise ValueError(place)
-        result[name]=['#'+colour,int(pic),locations,timed(b.split())]
+        rulers=timed(b.split())
+        for i,(start,label) in enumerate(rulers):
+            if i and start<=rulers[i-1][0]:raise ValueError(row)
+            if label and not re.fullmatch(r'[^/]+(?:/[^/]+(?:/[^/][祖宗])?)?',label):
+                raise ValueError(f'{name} 的姓名、通称或庙号有误：{label}')
+        result[name]=['#'+colour,int(pic),locations,rulers]
     return result
 
 def reigns(rulers):
@@ -115,7 +120,9 @@ def reigns(rulers):
         for start,raw in timed(items):
             title,_,base=raw.partition('/')
             if entries and entries[-1][0]>=start:raise ValueError(row)
-            entries.append([start,title,int(base) if base else MONTHS[start][0]])
+            first=int(base) if base else MONTHS[start][0]
+            if first>MONTHS[start][0] or title=='~':raise ValueError(row)
+            entries.append([start,title,first])
         result[key]=entries
     return result
 
@@ -128,6 +135,36 @@ def episodes(sites):
         if loc not in sites:raise ValueError('event site: '+loc)
         entries.append(dict(time=date(when),coarse='.' not in when,day=day,site=loc,src=source,title=title,body=story))
     return sorted(entries,key=lambda e:e['time'])
+
+def portraits(events):
+    by_title={e['title']:i for i,e in enumerate(events)}
+    result=[]
+    names,files=set(),set()
+    for line in rows('portraits.txt'):
+        identity,title,theme,story=line.split('|')
+        key,labels,role,x,y,source=identity.split()
+        people=labels.split('/')
+        if not re.fullmatch('[a-z]+(?:-[a-z]+)*',key) or key in files or names.intersection(people):
+            raise ValueError('人物名或立绘文件名有误：'+identity)
+        if title not in by_title or not 0<=int(x)<=100 or not 0<=int(y)<=100:
+            raise ValueError('立绘定位有误：'+line)
+        names.update(people)
+        files.add(key)
+        e=by_title[title]
+        result.append(dict(key=key,names=people,role=role,event=e,theme=theme,story=story,
+                           src=events[e]['src'] if source=='-' else source,focus=[int(x),int(y)]))
+    return result
+
+def music():
+    tracks={}
+    for line in rows('music.txt'):
+        key,file,title,lufs,start,end=line.split('|')
+        if not re.fullmatch('[a-z]+',key) or key in tracks or not 0<=float(start)<float(end):
+            raise ValueError('配乐条目有误：'+line)
+        if not (ROOT/'assets/music'/(file+'.m4a')).is_file():
+            raise ValueError('没有找到配乐：'+file)
+        tracks[key]=dict(file=file,title=title,lufs=float(lufs),start=float(start),end=float(end))
+    return tracks
 
 def compile_data():
     geo=geography()
@@ -152,24 +189,35 @@ def compile_data():
         if len(parts)!=5 or key in divisions:raise ValueError(line)
         divisions[key]=[original[key],*parts]
     if divisions.keys()!=original.keys():raise ValueError('incomplete district index')
-    geo.update(courts=rulers,events=episodes(geo['sites']),changes=delta,units=divisions,
-               months=MONTHS,alternates=ALTERNATES,reigns=reigns(rulers))
+    events=episodes(geo['sites'])
+    geo.update(courts=rulers,events=events,portraits=portraits(events),changes=delta,units=divisions,
+               months=MONTHS,alternates=ALTERNATES,reigns=reigns(rulers),music=music())
     return geo
 
 def encode_json(o):
     return json.dumps(o,ensure_ascii=False,separators=(',',':')).replace('</','<\\/')
 
+def webp(name):
+    data=(ROOT/'assets'/(name+'.webp')).read_bytes()
+    return 'data:image/webp;base64,'+base64.b64encode(data).decode()
+
 def assemble():
     chart=compile_data()
     dest=ROOT/'index.html'
-    scripts=['history','chapters','sound','cartography','interface']
+    scripts=['history','chapters','sound','cartography','sketches','interface']
     code='\n'.join((SRC/(f+'.js')).read_text() for f in scripts)
     page=(SRC/'page.html').read_text()
     page=page.replace('/* atlas-style */',(SRC/'style.css').read_text())
+    # A single image per person serves both the thumbnail and the full painting.
+    paintings=[]
+    for p in chart['portraits']:
+        x,y=p.pop('focus')
+        url=webp('portraits/'+p['key'])
+        paintings.append(f'.painting-{p["key"]}{{background-image:url("{url}");--focus:{x}% {y}%}}')
+    page=page.replace('/* portrait sheets */','\n'.join(paintings))
     page=page.replace('/* atlas-script */',"'use strict';\nconst F="+encode_json(chart)+';\n'+code)
     for img in ('portraits','scrolls','terrain'):
-        uri='data:image/webp;base64,'+base64.b64encode((ROOT/'assets'/(img+'.webp')).read_bytes()).decode()
-        page=page.replace('@@'+img+'@@',uri)
+        page=page.replace('@@'+img+'@@',webp(img))
     licenses=[]
     for font in ('brush','song'):
         uri='data:font/woff2;base64,'+base64.b64encode((ROOT/'assets'/(font+'.woff2')).read_bytes()).decode()
@@ -177,8 +225,21 @@ def assemble():
         licenses.append((ROOT/'assets'/(font+'-OFL.txt')).read_text())
     page=page.replace('<!-- font licenses -->','<!--\n'+'\n'.join(licenses).replace('--','- -')+'\n-->')
     if '@@' in page:raise ValueError('unresolved asset')
-    dest.write_text(page,encoding='utf-8')
+    # Keep the web page independent of recording size. The downloadable page
+    # has the same script but carries its own copy of each recording.
+    head,tail=page.split('<!-- atlas-music -->')
+    dest.write_text(head+tail,encoding='utf-8')
+    offline=ROOT/'jin-tang-atlas-offline.html'
+    with offline.open('wb') as output:
+        output.write(head.replace('<body>','<body data-offline>').encode())
+        for key,track in chart['music'].items():
+            path=ROOT/'assets/music'/(track['file']+'.m4a')
+            output.write(f'<script type="audio/mp4" id="music-{key}">'.encode())
+            output.write(base64.b64encode(path.read_bytes()))
+            output.write(b'</script>\n')
+        output.write(tail.encode())
     print(dest.name,dest.stat().st_size,'bytes,',len(chart['events']),'entries,',len(chart['changes']),'dated territorial updates')
+    print(offline.name,offline.stat().st_size,'bytes,',len(chart['music']),'recordings')
 
 if __name__=='__main__':
     if '--summary' in sys.argv:summary()

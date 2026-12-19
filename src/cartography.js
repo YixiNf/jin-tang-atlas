@@ -5,6 +5,8 @@ const views=[
  ['河西',-846,-701,1410,827],['辽东',1063,-891,1120,820]
 ];
 const reduced=matchMedia('(prefers-reduced-motion:reduce)');
+// Leave room around the active front, including when locating a city or camp.
+const sceneFocusScale=.85;
 const narrow=()=>innerWidth<=760&&innerHeight>480;
 const squared=x=>x*x;
 const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
@@ -124,7 +126,7 @@ class Chart {
     new ResizeObserver(()=>this.resize(false)).observe(this.host);
     new ResizeObserver(()=>{
       if(narrow()&&this.preset!=null&&!state.scene){
-        const target=Math.min(this.h*.47,$('#card').offsetHeight)+16;
+        const target=$('#card').offsetHeight+16;
         if(Math.abs(target-this.margins.bottom)>4){this.seekView(this.preset,true);return}
       }
       this.request();
@@ -136,16 +138,17 @@ class Chart {
     if(!force&&w===this.w&&h===this.h)return;
     this.w=w;this.h=h;
     this.offset();
-    if(state.scene)this.focusBeat(false);
+    if(state.at.posts&&this.site&&!this.spot)this.focusSite(this.site,true,false);
+    else if(state.scene)this.focusBeat(false);
     else if(this.preset!=null)this.seekView(this.preset,false);
     else this.moveTo(this.view,false);
   }
   offset(){
-    const card=$('#card');
+    const card=$('#card'),sketch=$('#field-sketch');
     const compact=narrow();
     this.margins={
-      top:compact?52:55,
-      bottom:compact?Math.min(this.h*.47,card.offsetHeight)+16:20,
+      top:Math.max(compact?52:55,sketch.offsetTop+sketch.offsetHeight+8),
+      bottom:compact?card.offsetHeight+16:20,
       left:compact?12:Math.min(this.w*.35,card.offsetWidth+parseInt(getComputedStyle(card).left)+16),
       right:compact?16:Math.max(28,Math.min(85,this.w*.045))
     };
@@ -158,7 +161,7 @@ class Chart {
   }
   coord(x,y,v=this.view){return [this.mx+(x-v.x)*v.z,this.my+(y-v.y)*v.z]}
   world(x,y){return [this.view.x+(x-this.mx)/this.view.z,this.view.y+(y-this.my)/this.view.z]}
-  screen(k){return this.coord(...F.sites[k].slice(0,2))}
+  screen(k){return this.coord(...sitePoint(k,state.t))}
   contain(v){
     const z=clamp(v.z,this.minZ,12);
     return {z,x:clamp(v.x,-4000+this.mx/z,4000-(this.w-this.mx)/z),
@@ -192,26 +195,32 @@ class Chart {
     this.preset=i;
     $$('#views button').forEach((b,j)=>{b.classList.toggle('active',i===j);b.setAttribute('aria-pressed',i===j)});
   }
-  focusSite(site,zoom=true){
+  focusSite(site,zoom=true,animate=true){
     this.offset();
     this.setPreset(null);
-    this.site=site;
-    const [x,y]=F.sites[site];
-    const z=zoom?Math.max(this.view.z,Math.min(this.innerW/640,this.innerH/447)):this.view.z;
-    this.moveTo({x,y:y-18/z,z},true);
+    this.site=site;this.spot='';
+    const [x,y]=sitePoint(site,state.t);
+    const local=state.at.posts&&state.layers.territory;
+    const fit=local?Math.min(this.innerW/360,this.innerH/250):Math.min(this.innerW/640,this.innerH/447);
+    const z=zoom?Math.max(this.view.z,state.scene?fit*sceneFocusScale:fit):this.view.z;
+    this.moveTo({x,y:y-18/z,z},animate);
   }
   focusBeat(animate=true){
     this.offset();this.setPreset(null);this.site='';this.spot='';
     const s=state.scene,i=state.beat,focus=s.beats[i];
-    const target=F.sites[focus.site].slice(0,2);
+    const target=sitePoint(focus.site,focus.time);
     const list=[target];
     for(const r of s.marches)if(i>=r.from&&i<=r.to)list.push(...r.points);
-    if(list.length===1&&i)list.push(F.sites[s.beats[i-1].site].slice(0,2));
+    if(state.at.posts&&state.layers.territory){
+      for(const {site} of Object.values(state.at.posts))list.push(sitePoint(site,focus.time));
+    }
+    if(list.length===1&&i)list.push(sitePoint(s.beats[i-1].site,s.beats[i-1].time));
     const xs=list.map(p=>p[0]),ys=list.map(p=>p[1]);
     const xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys),ymax=Math.max(...ys);
-    const extent=state.scene.key==='feishui'&&i>4||state.scene.key==='pingchen'&&i>1?165:345;
+    const extent=s.extent?.(i)??345;
     const goal=this.fit((xmin+xmax)/2,(ymin+ymax)/2,
        Math.max(extent,(xmax-xmin)*1.27+62),Math.max(extent*.66,(ymax-ymin)*1.32+68));
+    goal.z*=sceneFocusScale;
     goal.y-=14/goal.z;
     this.moveTo(goal,animate,1020);
   }
@@ -243,7 +252,10 @@ class Chart {
     if(this.hover!==key||this.nearSite!==site){
       this.hover=key;this.nearSite=site;
       const a=state.at.areas[key];
-      tip.innerHTML=swatch(state.at.owners[key])+powerName(state.at.owners[key],state.t)+' · '+a.name+(site?'<small>'+siteName(site,state.t,true)+'</small>':'');
+      const post=state.layers.territory&&state.at.posts?.[key];
+      tip.innerHTML=swatch(state.at.owners[key])+powerName(state.at.owners[key],state.t)+' · '+a.name+
+        (site?'<small>'+siteName(site,state.t,true)+'</small>':'')+
+        (post?colorSwatch(post.color)+post.side+post.name:'');
       this.request();
     }
     tip.hidden=false;
@@ -324,8 +336,9 @@ class Chart {
     this.prepareLayout();
     this.pins=[];
     this.drawBubbles();
-    if(state.scene&&state.layers.routes)this.drawMarches();
+    const labels=state.scene&&state.layers.routes?this.drawMarches():null;
     this.cities(true);
+    if(labels)this.marchLabels(labels);
     this.kingdoms();
     this.cities(false);
     this.districts();
@@ -343,7 +356,7 @@ class Chart {
       c.imageSmoothingEnabled=true;c.imageSmoothingQuality=z<.45?'high':'medium';
       c.drawImage(this.bg,-4000,-2600,8000,5200);
     }
-    const {at,layers}=state;
+    const {at,layers}=state,posts=layers.territory&&at.posts;
     if(layers.territory&&layers.neighbors){
       for(const p of at.fringe){
         const path=outer.get(p);
@@ -354,14 +367,21 @@ class Chart {
     }
     if(layers.territory){
       for(const group of at.active){
-        const path=union(group.ids);
+        const backdrop=posts&&group.id==='西晋';
+        const path=union(backdrop?group.ids.filter(k=>!posts[k]):group.ids);
         if(group.id==='隋'&&group.ids.includes('海西')){
           for(const k of ['海西','河源'])wash(c,'#fff6d5',.25,pointPaths[k]);
         }
         c.globalCompositeOperation='multiply';
-        wash(c,group.color,.23,path);
+        wash(c,group.color,backdrop?.11:.23,path);
         c.globalCompositeOperation='source-over';
-        wash(c,group.color,group.id==='南中诸部'?.35:.42,path);
+        wash(c,group.color,backdrop?.2:group.id==='南中诸部'?.35:.42,path);
+      }
+      if(posts)for(const [k,post] of Object.entries(posts)){
+        c.globalCompositeOperation='multiply';
+        wash(c,post.color,.24,pointPaths[k]);
+        c.globalCompositeOperation='source-over';
+        wash(c,post.color,.56,pointPaths[k]);
       }
     }
     if(layers.rivers){
@@ -374,6 +394,7 @@ class Chart {
       });
     }
     const front=new Path2D(),inner=new Path2D(),borderColors=new Map();
+    const camps=posts?new Path2D():null;
     for(const [a,b,path] of frontiers){
       const one=at.owners[a],two=at.owners[b];
       if(one!==two&&(one||two)){
@@ -383,12 +404,17 @@ class Chart {
           if(!borderColors.has(key))borderColors.set(key,new Path2D());
           borderColors.get(key).addPath(path);
         }else if(layers.divisions)inner.addPath(path);
-      }else if(one&&layers.divisions&&at.areas[a]?.key!==at.areas[b]?.key)inner.addPath(path);
+      }else if(posts&&posts[a]?.side!==posts[b]?.side)camps.addPath(path);
+      else if(one&&layers.divisions&&at.areas[a]?.key!==at.areas[b]?.key)inner.addPath(path);
     }
     if(layers.divisions){
       const weight=clamp(.9+.2*z,.9,1.65);
       trace(c,inner,'#5b38287a',(weight+1.17)/z);
       trace(c,inner,'#f8e8b9e6',weight/z);
+    }
+    if(camps){
+      trace(c,camps,'#fff0ce',2.55/z);
+      trace(c,camps,'#67432ee0',1.25/z,[4/z,3/z]);
     }
     if(layers.territory){
       const w=clamp(1.08+z*.46,1.22,2.2);
@@ -402,7 +428,9 @@ class Chart {
     const key=this.hover||this.spot;
     if(!key||!state.at.areas[key])return;
     const c=this.ctx,z=this.view.z,district=state.at.districts.get(state.at.areas[key].key);
-    const ids=state.layers.divisions?district.ids:[key];
+    const posts=state.layers.territory&&state.at.posts;
+    let ids=[key];
+    if(state.layers.divisions&&!posts?.[key])ids=posts?district.ids.filter(k=>!posts[k]):district.ids;
     c.save();this.toMap(c);
     wash(c,'#fff6c3',.23,union(ids));
     const boundary=new Path2D();
@@ -412,7 +440,7 @@ class Chart {
   }
   prepareLayout(){
     const ref=this.host.getBoundingClientRect();
-    this.boxes=['#card','#views','#compass','#zoom','#key','#scale'].map($).filter(el=>el.offsetWidth).map(e=>withRect(e,ref,4));
+    this.boxes=['#card','#views','#field-sketch','#factions','#compass','#zoom','#key','#scale'].map($).filter(el=>el.offsetWidth).map(e=>withRect(e,ref,4));
     this.locked=this.boxes.slice();
   }
   fits(box,gap=2,blocks=this.boxes){
@@ -441,8 +469,9 @@ class Chart {
     for(const e of ev){
       const [x,y]=this.screen(e.site);
       if(!this.visible(x,y))continue;
-      const selected=e===activeEvent(),power=state.at.owners[F.sites[e.site][3]];
-      const paint=power?ink(power):'#993a23';
+      const selected=e===activeEvent(),cell=F.sites[e.site][3],power=state.at.owners[cell];
+      const post=state.layers.territory&&state.at.posts?.[cell];
+      const paint=post?post.color:power?ink(power):'#993a23';
       const blocked=this.locked.some(b=>overlaps(boxAt(x,y,5,5),b));
       if(blocked)continue;
       if(state.layers.bubbles&&!scene){
@@ -495,8 +524,11 @@ class Chart {
   }
   cities(priority){
     const c=this.ctx,z=this.view.z,at=state.at;
-    const seats=this.capitals(),event=activeEvent(),scene=state.scene;
+    const seats=this.capitals(),event=activeEvent();
+    const palace=event.site==='玄武门'&&dist(this.screen('玄武门'),this.screen('长安'))<22;
     const special=new Set([this.site,...visibleEvents().map(e=>e.site)].filter(Boolean));
+    const posts=state.layers.territory&&at.posts;
+    if(posts&&state.layers.cities)for(const post of Object.values(posts))special.add(post.site);
     const keys=priority?[...new Set([...special,...seats.keys()])]:Object.keys(F.sites).filter(k=>!special.has(k)&&!seats.has(k));
     if(!priority&&!state.layers.cities)return;
     const minDetail=narrow()?.26:.34;
@@ -507,26 +539,29 @@ class Chart {
       if(!priority&&(meta[2]>level||!meta[2]))continue;
       if(!state.layers.cities&&!special.has(key))continue;
       if(cell==='-'&&!state.layers.neighbors&&!special.has(key))continue;
-      let name=siteName(key,state.t,special.has(key));if(!name)continue;
-      if(scene&&scene.key==='pingchen'&&key==='建康'&&state.beat<6)name='建康';
-      if(scene&&scene.key==='hulao'&&key==='洛阳'&&state.beat<=5)name='洛阳';
+      if(palace&&key==='长安')continue;
+      const name=palace&&key==='玄武门'?'长安 · 玄武门':siteName(key,state.t,special.has(key));if(!name)continue;
       const [x,y]=this.screen(key);
       if(!this.visible(x,y,5))continue;
       const seat=seats.get(key),main=seat&&(seat.ids?.length>4||at.primary.includes(seat));
       const active=key===event.site&&visibleEvents().length;
       let fs=(seat?(main?18:15):special.has(key)?15:meta[2]===1?14:13)+(z>1?1:0);
       if(narrow()||this.w<970)fs-=2;
-      const isFlag=!!seat,mark=isFlag?(main?8:6.3):meta[2]===1?3.3:2.6;
+      const post=posts?.[cell]?.site===key?posts[cell]:null;
+      const isFlag=!!seat,mark=isFlag?(main?8:6.3):post?5:meta[2]===1?3.3:2.6;
       const pin=boxAt(x,y,mark*2+3,mark*2+3);
       if(!priority&&this.boxes.some(b=>overlaps(b,pin,1.8)))continue;
-      font(c,'song',fs,!!seat);
-      const w=Math.ceil(c.measureText(name).width)+3,h=fs+2,dx=w/2+mark+(active?7:3),dy=h/2+mark+(active?7:3);
+      font(c,'song',fs,!!seat||!!post);
+      const tag=post&&state.layers.powers?post.side:'';
+      const w=Math.ceil(Math.max(c.measureText(name).width,tag.length*(fs-2)))+3,h=tag?fs*2+3:fs+2;
+      const pad=active?14:priority&&state.scene&&state.layers.routes?12:mark+3;
+      const dx=w/2+pad,dy=h/2+pad;
       const dirs=[[dx,0],[-dx,0],[0,dy],[0,-dy],[dx*.91,-dy*.96],[-dx*.91,dy*.96],[dx*.91,dy*.96],[-dx*.91,-dy*.96]];
       if(active)dirs.unshift([-dx,0],[0,dy]);
       const label=this.place(x,y,w,h,dirs,priority?1:2);
       if(!label&&!priority)continue;
       if(isFlag){
-        const color=seat.color;
+        const color=post?.color||seat.color;
         dot(c,x,y,mark,color,'#fff4d1',1.55);
         c.fillStyle='#fff2b8';c.beginPath();
         for(let i=0;i<10;i++){
@@ -535,9 +570,16 @@ class Chart {
         }
         c.closePath();c.fill();
       }else if(!active||!state.layers.bubbles){
-        dot(c,x,y,mark,'#442f1e','#fff6de',1.6);
+        dot(c,x,y,mark,post?.color||'#442f1e','#fff6de',1.6);
       }
-      if(label)lettering(c,name,label[0]+w/2,label[1]+h/2+.45,isFlag?'#432016':'#3c2c1c','#fff5dfe6',isFlag?3.3:2.9);
+      if(label){
+        const cx=label[0]+w/2;
+        lettering(c,name,cx,label[1]+fs/2+1.45,isFlag?'#432016':'#3c2c1c','#fff5dfe6',isFlag?3.3:2.9);
+        if(tag){
+          font(c,'song',fs-2,true);
+          lettering(c,tag,cx,label[1]+fs*1.5+2,dark(post.color,.72),'#fff4d8',3);
+        }
+      }
       this.boxes.push(pin);
       this.pins.push({key,cell,hit:boxAt(x,y,Math.max(17,mark*2+4),Math.max(17,mark*2+4))});
       if(label)this.pins.push({key,cell,hit:label});
@@ -651,13 +693,14 @@ class Chart {
       const pts=r.points.map(p=>this.coord(...p));
       const end=pathFraction(pts,fraction);
       const track=[...pts.slice(0,end.i+1),end.loc];
-      const tone=dark(ink(r.owner),.76),labelPt=pathFraction(pts,done?.5:Math.max(.21,fraction*.6));
+      const tone=dark(r.color,r.side?.86:.76);
+      const archived=r.side&&i>r.to;
       c.save();
       if(!done){
         line(c,pts,'#fff1d7c9',3.2);
-        line(c,pts,tone+'a8',1.7,[5,5]);
+        line(c,pts,r.side?r.color+'e6':tone+'a8',r.side?2.15:1.7,[5,5]);
       }
-      c.globalAlpha=done?.79:1;
+      c.globalAlpha=archived?.4:done?.79:1;
       if(fraction>.005){
         line(c,track,'#fff6ce',done?4.2:5.2);
         line(c,track,tone,done?2.1:3.1);
@@ -678,7 +721,10 @@ class Chart {
       dot(c,...pts[0],3.6,tone,'#fff7d8',1.6);
       if(done)dot(c,...end.loc,4.5,'#fff4cc',tone,2);
       c.restore();
+      // 洛阳附近多次交战，旧路线保留箭头，历次将领与年月可查「全部节点」。
+      if(archived)continue;
       if(!done&&this.visible(...end.loc,42))flags.push({r,loc:end.loc});
+      const labelPt=pathFraction(pts,done?.5:Math.max(.21,fraction*.6));
       const from=s.beats[r.from],to=s.beats[r.to];
       const whenText=yearOf(from.time)!==yearOf(to.time)?yearOf(from.time)+'–'+yearOf(to.time)+'年':
         when(from.time)+(from.time===to.time?'':'至'+asMonth(to.time));
@@ -692,11 +738,15 @@ class Chart {
       const fx=locBox[0]+17*sz,fy=locBox[3];
       if(dist([fx,fy],loc)>11){
         line(c,[[fx,fy-9*sz],[x,y]],'#fff4d9',3);
-        line(c,[[fx,fy-9*sz],[x,y]],dark(ink(r.owner)),1.6);
+        line(c,[[fx,fy-9*sz],[x,y]],dark(r.color),1.6);
       }
       this.standard(fx,fy,r,sz);
-      dot(c,x,y,3.1,dark(ink(r.owner)),'#fff2c4',1.7);
+      dot(c,x,y,3.1,dark(r.color),'#fff2c4',1.7);
     }
+    return labels;
+  }
+  marchLabels(labels){
+    const c=this.ctx;
     // Keep all tracks and arrows. Reserve small screens for active and recent forces.
     let pastLabels=0;
     for(const {r,tone,done,x,y,whenText,points} of labels.sort((a,b)=>a.done-b.done||b.r.to-a.r.to)){
@@ -721,7 +771,7 @@ class Chart {
     const c=this.ctx;
     // All standards are drawn in screen coordinates. Only the route chevrons rotate.
     c.save();c.translate(x,y);c.scale(s,s);
-    const fill=ink(r.owner),edge=dark(fill,.54);
+    const fill=r.color,edge=dark(fill,.54);
     c.shadowColor='#28160980';c.shadowBlur=3;c.shadowOffsetY=2;
     line(c,[[0,-2],[0,-40]],'#5c3416',3.4);
     line(c,[[-.35,-2],[-.35,-40]],'#e9bf73',1.4);

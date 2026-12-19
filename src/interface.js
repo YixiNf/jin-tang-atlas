@@ -1,23 +1,67 @@
 const icon=name=>'<svg aria-hidden="true"><use href="#i-'+name+'"/></svg>';
-const swatch=name=>'<i class="swatch" style="--swatch:'+ink(name)+'"></i>';
+const colorSwatch=color=>'<i class="swatch" style="--swatch:'+color+'"></i>';
+const swatch=name=>colorSwatch(ink(name));
 const artRow=i=>(i*100/3)+'%';
-const face=g=>'<i class="face" style="--x:'+((g.portrait%3)*50)+'%;--y:'+(g.portrait>2?100:0)+'%"></i>';
+const byName=new Map(F.portraits.flatMap(p=>p.names.map(name=>[name,p])));
+const likeness=p=>'<i class="face painting-'+p.key+'" aria-hidden="true"></i>';
+function face(g){
+  const p=byName.get(g.person);
+  if(p)return likeness(p);
+  return '<i class="face silhouette" aria-hidden="true" style="--x:'+g.portrait%3*50+'%;--y:'+(g.portrait>2?100:0)+'%"></i>';
+}
+function eventPortraits(event,rulers){
+  const text=event.title+event.body;
+  return F.portraits.filter(p=>!rulers.some(g=>byName.get(g.person)===p)&&
+    (p.event===event.id||p.names.some(name=>text.includes(name))));
+}
 function citation(code,short=false){
   const [text,url]=source(code);
   return '<a href="'+url+'" target="_blank" rel="noopener noreferrer" title="'+text+'">'+(short?'出处':text)+icon('external')+'</a>';
 }
-const panel=$('#panel'),content=$('#panel-content');
+const panel=$('#panel'),content=$('#panel-content'),welcome=$('#welcome');
 const state={
-  t:START,clock:START,playing:false,speed:1,hold:0,adaptive:true,autoScene:false,
+  t:START,clock:START,playing:false,speed:1,autoScene:true,bridge:null,
   at:atlasAt(START),event:0,scene:null,beat:0,progress:0,intro:0,returnView:null,
   layers:{...layerDefaults}
 };
-const soundtrack=new Soundtrack(),chart=new Chart();
+const soundtrack=new Soundtrack(updateMusic),chart=new Chart();
 let toastHandle,prevFrame,timeFrame,speedOpen=false,geoKey='',cardKey='',rulerKey='',legendKey='',lastTick=-1;
 function notify(message){
   const toast=$('#toast');
   toast.textContent=message;toast.hidden=false;
   clearTimeout(toastHandle);toastHandle=setTimeout(()=>toast.hidden=true,2700);
+}
+let meterTimer;
+function updateMusic(title){
+  const b=$('#audio'),on=soundtrack.enabled;
+  const loading=on&&soundtrack.playing&&!title;
+  b.setAttribute('aria-busy',loading);
+  b.innerHTML=icon(on?'music':'soundoff');
+  clearInterval(meterTimer);
+  if(title&&soundtrack.meter&&!reduced.matches){
+    // Five frequency bands of the actual mix, including the crossfade.
+    const bands=[1,3,7,16,38,92],spectrum=new Uint8Array(bands.at(-1));
+    b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="2.4"/></svg>';
+    const bars=b.querySelector('path');
+    const draw=()=>{
+      soundtrack.meter.getByteFrequencyData(spectrum);
+      let d='';
+      for(let i=0;i<5;i++){
+        const peak=Math.max(...spectrum.subarray(bands[i],bands[i+1]));
+        const half=1+Math.round(peak*8/255);
+        d+='M'+(3+i*4.5)+' '+(12-half)+'v'+(2*half);
+      }
+      bars.setAttribute('d',d);
+    };
+    draw();meterTimer=setInterval(draw,110);
+  }
+  if(title||loading){
+    const label=document.createElement('span');
+    label.textContent=loading?'载入中':title.split(' · ')[0];
+    b.append(label);
+  }
+  b.title=loading?'正在载入配乐，点击取消':title?'关闭配乐 · '+title:on?'关闭配乐 · 已随地图暂停':'开启配乐';
+  b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',on);
 }
 function activeEvent(){
   return state.scene?state.scene.beats[state.beat]:F.events[state.event];
@@ -27,7 +71,7 @@ function activeEvent(){
 for(const e of F.events){
   const near=F.events.filter(x=>x.time>=e.time-5&&x.time<=e.time+8).length;
   const life=Math.max(2,Math.round(13/near));
-  const next=F.events.find(x=>x.time>e.time&&dist(F.sites[x.site],F.sites[e.site])<48);
+  const next=F.events.find(x=>x.time>e.time&&dist(sitePoint(x.site,x.time),sitePoint(e.site,e.time))<48);
   e.until=Math.min(e.time+life,next?.time??Infinity);
 }
 function visibleEvents(){
@@ -37,26 +81,36 @@ function visibleEvents(){
 }
 const epochColors=['#a33a29','#99652f','#497267','#476e75','#963d32'];
 const speeds=[.25,.5,1,2,4];
+// 通史按月匀速推进，局势另按每幕的阅读时间播放。
+const monthsPerSecond=6;
+const rulerLine=g=>[g.rank&&g.rank!==templeTitle(g)?g.rank:'',g.person,g.temple?'庙号 '+g.temple:''].filter(Boolean).join(' · ');
+const reignLine=g=>g.reign?(g.regnal?'纪年 ':'年号 ')+g.reign:'';
+function monarch(g,t,multiple){
+  const power=powerName(g.id,t);
+  const title=multiple?power+(g.temple?' · '+g.temple:''):templeTitle(g)||g.rank||power;
+  const caption=[power,rulerLine(g),reignLine(g)].filter(Boolean).join(' · ');
+  const p=byName.get(g.person),action=p?'data-person="'+p.key+'"':'data-power="'+g.id+'"';
+  const hint=caption+(p?' · 查看人物立绘':' · 查看诸政权');
+  return '<button style="--swatch:'+dark(g.color,.8)+'" class="monarch" '+action+
+    ' title="'+hint+'" aria-label="'+hint+'">'+face(g)+
+    '<small>'+title+'</small><b>'+g.person+'</b>'+(multiple&&g.reign?'<em>'+g.reign+'</em>':'')+'</button>';
+}
 function updateCard(){
   const t=state.t,ei=eraAt(t),e=activeEvent(),s=state.scene,g=state.at.primary;
   $('#year').textContent=yearOf(t);$('#month').textContent=asMonth(t);
-  const reigns=g.map(p=>reignName(p.id,t)).filter(Boolean);
-  const line=reigns.length===g.length&&reigns.length<=2?reigns.join(' · '):'';
-  $('#reign').textContent=line;
+  $('#reign').textContent=g.length===1?g[0].reign:'';
   $('#cal').title=when(t)+' · 查看各朝纪年或跳转年月';
   $('#era-name').textContent=s?'局势 · '+s.ordinal:eras[ei][1];
   $('#era-name').style.setProperty('--epoch',s?'#92351f':epochColors[ei]);
-  const portraits=g.map(p=>[p.id,p.person,p.rank,reignName(p.id,t),powerName(p.id,t)]).join();
+  const portraits=g.map(p=>[p.id,powerName(p.id,t),rulerLine(p),p.reign].join('/')).join('|');
   if(rulerKey!==portraits){
     rulerKey=portraits;
     const holder=$('#rulers');
-    holder.className=g.length>=3?'multi triple':g.length===2?'multi':'';
-    holder.title=g.map(p=>[powerName(p.id,t),p.rank,p.person,reignName(p.id,t)].filter(Boolean).join(' · ')).join('\n')+'\n查看各政权';
-    holder.innerHTML=g.map(p=>'<span style="--swatch:'+dark(p.color,.82)+'" class="monarch">'+face(p)+p.person+
-      (g.length>1?'<small>'+powerName(p.id,t)+'</small>':'')+'</span>').join('');
+    holder.className=g.length>=3?'multi triple':g.length===2?(g.some(p=>p.reign.length>5)?'multi long-reign':'multi'):'';
+    holder.innerHTML=g.map(p=>monarch(p,t,g.length>1)).join('');
   }
-  const related=!s&&sceneDefs.find(v=>e.time>=v.start&&e.time<=v.end&&t<=v.end);
-  const eventKey=(s?s.key+state.beat:'c'+e.id)+'-'+ei+'-'+(e.time===t)+'-'+(related?.key||'');
+  const related=!s&&sceneDefs.find(v=>t<=v.end&&v.beats.some(b=>b.time===e.time&&b.site===e.site));
+  const eventKey=(s?s.key+state.beat:'c'+e.id)+'-'+ei+'-'+(e.time===t)+'-'+(related?.key||'')+g.map(p=>p.person).join('/');
   if(cardKey!==eventKey){
     cardKey=eventKey;
     const lead=s?siteName(e.site,e.time,true):e.coarse?'年内记事':e.time===t?'本月大事':'此前大事';
@@ -64,6 +118,10 @@ function updateCard(){
     $('#event-info').innerHTML='<div class="event-byline"><span>'+lead+'<time>'+date+'</time></span>'+citation(e.src,true)+'</div>'+
       '<h2>'+e.title+'</h2><p>'+e.body+'</p>'+
       (related?'<button class="related" data-scene="'+related.key+'">'+icon('flag')+'进入局势 · '+related.title+icon('right')+'</button>':'');
+    const people=eventPortraits(e,g);
+    $('#cast').innerHTML=people.map(p=>'<button data-person="'+p.key+'" title="'+p.theme+'" aria-label="查看'+p.names[0]+'立绘">'+
+      likeness(p)+'<span>'+p.names[0]+'</span></button>').join('');
+    $('#art').hidden=!!people.length;
     $('#art').style.setProperty('--row',artRow(s?s.art:eras[ei][3]));
     const n=s?state.beat:e.id,total=s?s.beats.length:F.events.length;
     $('#earlier').disabled=n===0;$('#later').disabled=n===total-1;
@@ -72,17 +130,38 @@ function updateCard(){
     $('#event-count').textContent=(n+1)+' / '+total;
     $('#locate span').textContent=siteName(e.site,e.time,true);
     $('#locate').title='定位到'+siteName(e.site,e.time,true);
+    $('#event-info').scrollTop=0;
     $('#card').scrollTop=0;
   }
+}
+function factionLegend(){
+  const {at,scene,beat,layers}=state;
+  if(!at.posts)return '';
+  const entries=new Map();
+  if(layers.territory)for(const post of Object.values(at.posts)){
+    if(!entries.has(post.side))entries.set(post.side,post);
+  }
+  if(layers.routes)for(const r of scene.marches){
+    if(beat<r.from||beat>r.to||entries.has(r.side))continue;
+    entries.set(r.side,{site:beat===r.to?r.places.at(-1):r.places[0],note:r.name});
+  }
+  return Array.from(entries,([side,{site,note}])=>{
+    const {name,color}=jinSides[side];
+    const label=side+name+' · '+siteName(site,state.t,true);
+    return '<button data-base="'+site+'" title="'+note+'" aria-label="定位'+label+'">'+
+      colorSwatch(color)+side+(name?'<span>'+name+'</span>':'')+'</button>';
+  }).join('');
 }
 function updateLegend(){
   const groups=state.at.active,primary=state.at.primary;
   let visible=groups.filter(g=>g.size>14000||primary.includes(g));
   visible.sort((a,b)=>Number(primary.includes(b))-Number(primary.includes(a))||b.size-a.size);
   const limit=innerWidth<1050?4:innerWidth<1450?6:8;
-  const key=visible.slice(0,limit).map(p=>powerName(p.id,state.t)).join()+'/'+groups.length+state.layers.territory;
+  const key=visible.slice(0,limit).map(p=>powerName(p.id,state.t)).join()+'/'+groups.length+state.layers.territory+
+    (state.at.posts?'/'+state.beat+state.layers.routes:'');
   if(key===legendKey)return;
   legendKey=key;
+  $('#factions').innerHTML=factionLegend();
   const used=visible.slice(0,limit);
   $('#key').innerHTML=state.layers.territory?used.map(g=>'<button data-power="'+g.id+'" title="查看'+powerName(g.id,state.t)+'">'+swatch(g.id)+powerName(g.id,state.t)+'</button>').join('')+
     '<button data-panel="powers" title="各政权详情">'+(groups.length>used.length?'另 '+(groups.length-used.length)+' 方':'诸政权')+icon('right')+'</button>':'';
@@ -90,7 +169,7 @@ function updateLegend(){
 function setWorld(at){
   state.at=at;
   const signature=at.active.map(g=>g.id+g.ids.join()).join(';')+Array.from(at.districts,([key,d])=>key+d.ids.join()).join(';')+
-    at.fringe.map(p=>p[0]+p[2]).join();
+    at.fringe.map(p=>p[0]+p[2]).join()+(at.posts?'/'+state.beat:'');
   const changed=signature!==geoKey;geoKey=signature;
   updateCard();updateLegend();
   if(!state.scene){
@@ -103,7 +182,7 @@ function setWorld(at){
   }
   drawTime();
   chart.request(changed);
-  soundtrack.select(state.scene?state.scene.art+4*(sceneDefs.indexOf(state.scene)+1):eras[eraAt(state.t)][3]);
+  soundtrack.select(state.scene,state.beat,state.bridge);
 }
 function changeMonth(t,eventIndex=null){
   t=Math.round(clamp(t,START,END));
@@ -114,8 +193,8 @@ function changeMonth(t,eventIndex=null){
 function seek(t,id=null,halt=true){
   if(halt)pause();
   if(state.scene)leaveScene(false);
+  state.bridge=null;
   state.clock=clamp(Math.round(t),START,END);
-  state.hold=0;
   chart.unhover();chart.site='';chart.spot='';
   changeMonth(state.clock,id);updateButtons();
 }
@@ -268,82 +347,60 @@ function updateButtons(){
     const el=$('#'+id),word=(id==='prev'?'上':'下')+(s?'个节点':'个月');
     el.title=word+(id==='prev'?' ←':' →');el.setAttribute('aria-label',word);
   }
-  $('#adaptive').setAttribute('aria-pressed',state.adaptive);
-  $('#adaptive span').textContent=state.adaptive?'随事减速':'匀速播放';
-  $('#adaptive').title=state.adaptive?'大事发生时留出阅读时间，点击改为匀速':'每秒推进十二个月，点击让大事停留更久';
-  $('#adaptive').hidden=!!s;
 }
 function pause(){
   state.playing=false;prevFrame=0;
+  soundtrack.setPlaying(false);
   if(timeFrame)cancelAnimationFrame(timeFrame);
   timeFrame=0;
-  if(!state.scene&&state.clock!==state.t){state.clock=state.t;drawMonths()}
   updateButtons();
 }
 function play(){
   if(!state.scene&&state.t>=END)seek(START,null,false);
-  if(!state.scene&&!state.hold&&activeEvent().time===state.t&&state.adaptive&&state.clock===state.t)state.hold=2.2;
   if(state.playing)return;
   state.playing=true;prevFrame=performance.now();
+  soundtrack.setPlaying(true);
   updateButtons();timeFrame=requestAnimationFrame(tick);
 }
 function tick(ms){
   if(!state.playing)return;
   timeFrame=0;
-  let dt=clamp((ms-prevFrame)/1000,0,.18)*state.speed;prevFrame=ms;
+  const dt=clamp((ms-prevFrame)/1000,0,.18)*state.speed;
+  prevFrame=ms;
   if(state.scene){
     if(!state.intro){
       const beat=activeEvent();
       state.progress+=dt/(4.2+beat.body.length/17);
       if(state.progress>=1){
         if(state.beat===state.scene.beats.length-1){
-          const auto=state.autoEntered;
-          leaveScene(true);
-          if(auto&&state.t<END){state.hold=0;play()}
+          const auto=state.autoEntered,next=sceneDefs[sceneDefs.indexOf(state.scene)+1];
+          // 永嘉之祸 starts while 八王之乱 is still unfolding.
+          if(auto&&state.autoScene&&next&&next.start<=state.t&&next.end>state.t){
+            enterScene(next,true);
+          }else leaveScene(true);
         }else showBeat(state.beat+1);
       }else if(state.layers.routes)chart.request();
     }
-  }else{
-    if(state.hold>0){
-      const used=Math.min(dt,state.hold);
-      state.hold-=used;dt-=used;
-    }
-    if(dt>0)advance(dt);
-  }
+  }else advance(dt);
   if(state.playing&&!timeFrame)timeFrame=requestAnimationFrame(tick);
 }
-function readEvent(idx){
-  const event=F.events[idx];
-  state.clock=event.time;
-  state.hold=2.8+Math.min(4.8,event.body.length/16);
-  changeMonth(event.time,idx);
-  updateButtons();
-  if(event.time===END&&idx===F.events.length-1)pause();
-}
 function advance(dt){
-  const current=state.t;
-  if(state.adaptive&&F.events[state.event+1]?.time===current){
-    readEvent(state.event+1);return;
-  }
-  const target=Math.min(state.clock+dt*12,END);
-  for(let t=current+1;t<=Math.floor(target);t++){
-    if(state.autoScene){
-      const scene=sceneDefs.find(s=>s.start===t);
-      if(scene){enterScene(scene,true);return}
-    }
-    const idx=atOrBefore(F.events,t),event=F.events[idx];
-    if(event.time===t&&state.adaptive){
-      let first=idx;
-      while(first>0&&F.events[first-1].time===t)first--;
-      readEvent(first);
-      return;
-    }
+  const target=Math.min(state.clock+dt*monthsPerSecond,END);
+  const month=Math.floor(target);
+  if(state.autoScene&&month!==state.t){
+    const scene=sceneDefs.find(s=>s.start>state.t&&s.start<=month);
+    if(scene){enterScene(scene,true);return}
   }
   state.clock=target;
-  if(Math.floor(target)!==state.t){
-    changeMonth(Math.floor(target));updateButtons();
+  if(month!==state.t){
+    if(state.t===START)$('#prev').disabled=false;
+    changeMonth(month);
   }else drawMonths();
   if(target>=END)pause();
+}
+function centerBeat(){
+  const track=$('#beat-track'),current=track.querySelector('.here');
+  if(current)track.scrollLeft=current.offsetLeft+(current.offsetWidth-track.clientWidth)/2;
 }
 function showBeat(i,animate=true){
   const s=state.scene;
@@ -352,10 +409,14 @@ function showBeat(i,animate=true){
   const beat=s.beats[state.beat];
   state.t=beat.time;state.clock=beat.time;
   setWorld(chapterAt(s,state.beat));
+  updateSketch(s,state.beat);
   chart.unhover();chart.focusBeat(animate);
+  const stamp=(b,i)=>s.beats.length>12&&i>0&&yearOf(b.time)===yearOf(s.beats[i-1].time)?asMonth(b.time)+(b.day||''):dateOf(b);
   const label=(b,i)=>'<button class="'+(i<=state.beat?'done ':'')+(i===state.beat?'here':'')+'" data-beat="'+i+
-    '" title="'+dateOf(b)+' · '+b.title+'" aria-label="'+dateOf(b)+' '+b.title+'"><i></i><span>'+siteName(b.site,b.time,true)+'</span><b>'+dateOf(b)+'</b></button>';
+    '" aria-current="'+(i===state.beat?'step':'false')+'" title="'+dateOf(b)+' · '+b.title+'" aria-label="'+dateOf(b)+' '+b.title+'"><i></i><span>'+
+    (s.labels?.[i]??siteName(b.site,b.time,true))+'</span><b>'+stamp(b,i)+'</b></button>';
   $('#beat-track').innerHTML=s.beats.map(label).join('');
+  centerBeat();
   $('#step-name').textContent=s.title;
   updateButtons();
 }
@@ -364,30 +425,39 @@ function skipIntro(){
   $('#intro').hidden=true;
 }
 function enterScene(scene,auto=false,animated=true){
-  dismiss();pause();skipIntro();
+  dismiss();skipIntro();
+  // Automatic chapter changes share one uninterrupted playback clock.
+  if(!auto)pause();
+  const rewind=auto&&state.scene&&scene.start<state.t;
   if(!state.scene)state.returnView={...chart.view,preset:chart.preset};
-  state.scene=scene;state.autoEntered=auto;
+  state.scene=scene;state.autoEntered=auto;state.bridge=null;
   $('#overview').hidden=true;$('#detail').hidden=true;$('#steps').hidden=false;
   $('#views').hidden=true;
   $('#card').classList.remove('folded');
   $('#fold').title='收起大事卡';$('#fold').setAttribute('aria-label','收起大事卡');
   if(animated&&!reduced.matches){
     $('#intro').hidden=false;
-    $('.scene-banner').style.setProperty('--row',artRow(scene.art));
-    $('#scene-text').innerHTML='<small>局势 · '+scene.ordinal+'</small><h2>'+scene.title+'</h2><p>'+scene.subtitle+'</p>';
+    $('.scene-banner i').className='chapter-portrait painting-'+scene.cover;
+    const cue=rewind?'回看 '+yearOf(scene.start)+' 年':sceneYears(scene);
+    $('#scene-text').innerHTML='<small>局势 · '+scene.ordinal+'　'+cue+'</small><h2>'+scene.title+'</h2><p>'+scene.subtitle+'</p>';
     state.intro=setTimeout(skipIntro,2150);
-  }
+  }else if(rewind)notify('《'+scene.title+'》回看 '+yearOf(scene.start)+' 年');
   showBeat(0,animated);
   if(animated)play();
 }
 function leaveScene(finish){
-  pause();skipIntro();
+  skipIntro();
   const s=state.scene,r=state.returnView;
   const t=clamp(finish?s.end:state.t,START,END);
+  if(!finish||!state.autoEntered||t===END)pause();
+  const next=sceneDefs[sceneDefs.indexOf(s)+1];
+  state.bridge=finish&&state.autoEntered&&state.autoScene&&next?
+    bridgeScore(s,next,(next.start-t)/(monthsPerSecond*state.speed)):null;
   state.scene=null;state.returnView=null;state.progress=0;
+  $('#field-sketch').hidden=true;
   $('#steps').hidden=true;$('#overview').hidden=false;$('#detail').hidden=false;$('#views').hidden=false;
   chart.site='';chart.spot='';
-  state.clock=t;state.hold=0;changeMonth(t);
+  state.clock=t;changeMonth(t);
   chart.offset();
   if(r.preset!=null)chart.seekView(r.preset,true);
   else chart.moveTo(r,true);
@@ -416,24 +486,74 @@ function listRow(data,date,name,meta='',live=false,prefix=''){
 function toggle(key,name,hint,val){
   return '<label class="setting"><span class="label">'+name+'<small>'+hint+'</small></span><input type="checkbox" role="switch" data-setting="'+key+'" '+(val?'checked':'')+'></label>';
 }
+function sceneYears(s){
+  return yearOf(s.start)+(yearOf(s.start)===yearOf(s.end)?'':' — '+yearOf(s.end))+' 年';
+}
 function openScenes(){
-  const head=toggle('auto','播放到战役时自动进入','跟随通史放大到战场，演完后回到原视角。',state.autoScene);
-  const sceneText=sceneDefs.map(s=>'<button class="scene-item" style="--row:'+artRow(s.art)+'" data-scene="'+s.key+'">'+
-    '<span>其'+s.ordinal+' · '+yearOf(s.start)+(yearOf(s.start)===yearOf(s.end)?'':' — '+yearOf(s.end))+' 年</span>'+
+  const head=toggle('auto','随通史自动进入局势','镜头跟随战局移动，结束后继续通史。',state.autoScene);
+  const sceneText=sceneDefs.map(s=>'<button class="scene-item" data-scene="'+s.key+'">'+
+    '<i class="chapter-portrait painting-'+s.cover+'" aria-hidden="true"></i>'+
+    '<span>其'+s.ordinal+' · '+sceneYears(s)+'</span>'+
     '<strong>'+s.title+'</strong><small>'+s.subtitle+'</small></button>').join('');
   openPanel('scenes','局势',head+'<div class="scene-grid">'+sceneText+'</div>');
 }
 function openBeats(){
   const s=state.scene;
+  const music=[...new Set(sceneMusic[s.key].map(part=>'《'+part.title+'》'))].join('、');
+  const sources=new Set(s.beats.map(e=>e.src));
+  if(s.posts)sources.add('83');
   openPanel('beats',s.title,s.beats.map((b,i)=>listRow('data-beat="'+i+'"',dateOf(b),b.title,siteName(b.site,b.time,true),i===state.beat)).join('')+
-    '<h3>行军路线</h3>'+s.marches.map(r=>'<h4>'+swatch(r.owner)+' '+r.name+'</h4><p>'+dateOf(s.beats[r.from])+' — '+dateOf(s.beats[r.to])+
+    (s.posts?'<h3>西晋各方</h3><p>虚线内的色块标出本幕的驻地和争夺要地。军旗与路线随统兵一方设色，州郡仍属西晋。</p>'+
+      '<div class="camp-list">'+Object.entries(jinSides).map(([side,{color,name}])=>'<span>'+colorSwatch(color)+side+name+'</span>').join('')+'</div>':'')+
+    '<h3>行军路线</h3>'+s.marches.map(r=>'<h4>'+colorSwatch(r.color)+' '+
+      (r.side&&!r.name.startsWith(r.side)?r.side+' · ':'')+r.name+'</h4><p>'+dateOf(s.beats[r.from])+' — '+dateOf(s.beats[r.to])+
       '<br>'+r.places.map(k=>siteName(k,s.beats[r.from].time,true)).join(' → ')+'</p>').join('')+
     '<p class="note-long">旗帜区分行军方向与部队，路线按军事行动的主要方向示意。兵数按本篇所引史籍记载。</p>'+
-    '<div class="source-line">'+[...new Set(s.beats.map(e=>e.src))].map(n=>citation(n)).join('')+'</div>');
+    '<div class="source-line">'+[...sources].map(n=>citation(n)).join('')+'</div>'+
+    '<h3>本篇配乐</h3><p>'+music+'</p>');
+}
+function openGallery(selected=''){
+  let section='',html='';
+  for(const p of F.portraits){
+    const event=F.events[p.event],era=eras[eraAt(event.time)][1];
+    if(section!==era){
+      html+=(section?'</div>':'')+'<h3>'+era+'</h3><div class="album">';
+      section=era;
+    }
+    html+='<button data-person="'+p.key+'" title="'+p.theme+'">'+likeness(p)+'<b>'+p.names[0]+
+      '</b><small>'+yearOf(event.time)+' 年</small></button>';
+  }
+  openPanel('gallery','人物画卷',html+'</div>');
+  if(selected)content.querySelector('[data-person="'+selected+'"]').focus({preventScroll:false});
+}
+function openPortrait(key){
+  const i=F.portraits.findIndex(p=>p.key===key);
+  if(i===-1)return;
+  const p=F.portraits[i],e=F.events[p.event];
+  const ruler=[...state.at.primary,...state.at.active].find(g=>byName.get(g.person)===p);
+  const name=ruler?.person||p.names[0];
+  const alias=p.names.length>1?'<span class="alias">'+(name===p.names[0]?'后改名'+p.names[1]:'原名'+p.names[0])+'</span>':'';
+  const detail=ruler?[ruler.rank||powerName(ruler.id,state.t),ruler.temple&&'庙号 '+ruler.temple].filter(Boolean).join(' · '):p.role;
+  const neighbor=(delta,label,arrow)=>{
+    const next=F.portraits[i+delta];
+    return '<button '+(next?'data-person="'+next.key+'" title="'+next.names[0]+'"':'disabled')+
+      ' aria-label="'+label+'">'+icon(arrow)+'</button>';
+  };
+  openPanel('portrait','人物画卷',
+    '<article class="folio" data-key="'+p.key+'">'+
+    '<div class="painting painting-'+p.key+'" role="img" aria-label="'+name+' · '+p.theme+'"></div>'+
+    '<div class="inscription"><small>'+detail+'</small><h3>'+name+alias+'</h3>'+
+    '<h4>'+yearOf(e.time)+' 年　'+p.theme+'</h4><p>'+p.story+'</p>'+
+    '<div class="source-line">'+citation(p.src)+'</div>'+
+    '<button class="see-event" data-event="'+e.id+'">'+icon('pin')+e.title+icon('right')+'</button>'+
+    (ruler?'<button class="see-courts" data-power="'+ruler.id+'">'+when(state.t)+' · 诸政权'+icon('right')+'</button>':'')+
+    '<div class="folio-nav">'+neighbor(-1,'上一幅','left')+
+    '<button data-gallery="'+p.key+'">全卷　'+(i+1)+' / '+F.portraits.length+'</button>'+
+    neighbor(1,'下一幅','right')+'</div></div></article>');
 }
 function openIndex(term=''){
   if(typeof term!=='string')term='';
-  openPanel('index','大事年表','<div class="search-area">'+icon('search')+'<input id="lookup" type="search" placeholder="查事件、年份、地名或君主" aria-label="查事件、年份、地名或君主"></div><div class="lookup-list"></div>');
+  openPanel('index','大事年表','<div class="search-area">'+icon('search')+'<input id="lookup" type="search" placeholder="查年号、人物、地名或事件" aria-label="查年号、庙号、人物、年份、地名或事件"><button data-gallery="">人物画卷</button></div><div class="lookup-list"></div>');
   const field=$('#lookup'),list=$('.lookup-list');
   const aliases=k=>[k,...siteLabels[k].map(x=>x[1]).filter(x=>x!=='-')];
   const build=()=>{
@@ -441,24 +561,30 @@ function openIndex(term=''){
     const events=F.events.filter(e=>!q||[dateOf(e),monthKey(e.time),e.title,e.body,...aliases(e.site)].some(text=>text.toLowerCase().includes(q)));
     const cities=q?Object.keys(F.sites).filter(k=>aliases(k).some(text=>text.includes(q))).slice(0,10):[];
     const regions=q?[...state.at.districts].filter(([,d])=>d.name.includes(q)).slice(0,10):[];
-    const persons=q?Object.entries(F.courts).flatMap(([power,p])=>p[3].filter(([,name])=>name.includes(q)).map(([t,n])=>[power,t,n])).slice(0,9):[];
+    const {people,eras}=q?searchCourts(q):{people:[],eras:[]};
     let html='';
+    if(q){
+      const scenes=sceneDefs.filter(s=>('局势'+s.title+s.subtitle).includes(q)||s.beats.some(b=>(b.title+b.site).includes(q)));
+      if(scenes.length)html+='<div class="results-label">局势</div>'+scenes.map(s=>
+        listRow('data-scene="'+s.key+'"',sceneYears(s),s.title,s.subtitle)).join('');
+    }
+    const pictures=q?F.portraits.filter(p=>[...p.names,p.role,p.theme].some(v=>v.includes(q))||
+      people.some(g=>byName.get(g.person)===p)):[];
+    if(pictures.length)html+='<div class="results-label">人物画卷</div>'+pictures.map(p=>
+      listRow('data-person="'+p.key+'"','',p.names.join(' · '),yearOf(F.events[p.event].time)+' 年 · '+p.theme,false,likeness(p))).join('');
     if(cities.length||regions.length)html+='<div class="results-label">定位到 '+when(state.t)+'</div>'+
       cities.map(k=>listRow('data-city="'+k+'"','',siteName(k,state.t,true),[...new Set(aliases(k))].join(' · '),false,icon('pin'))).join('')+
       regions.map(([,d])=>listRow('data-region="'+d.ids[0]+'"','',d.name,powerName(d.owner,state.t)+' · '+d.kind,false,swatch(d.owner))).join('');
-    if(persons.length){
-      const results=[];
-      for(const [p,t,n] of persons){
-        const whenUsed=changes.find(c=>c.time>=Math.max(START,t)&&Object.values(c.owners).includes(p));
-        const enter=Object.values(atlasAt(Math.max(t,START)).owners).includes(p)?Math.max(START,t):whenUsed?.time;
-        if(enter==null||!court(p,enter).person.startsWith(n.split('/')[0]))continue;
-        results.push(listRow('data-moment="'+enter+'"',yearOf(enter)+'年',n.replace('/',' · '),powerName(p,enter),false,swatch(p)));
-      }
-      if(results.length)html+='<div class="results-label">人物</div>'+results.join('');
-    }
+    const hits=(title,items,byEra)=>items.length?'<div class="results-label">'+title+'</div>'+
+      items.slice(0,q.length===1?8:items.length).map(g=>{
+        const jump=g.scene?'data-scene="'+g.scene+'" data-beat="'+g.beat+'"':'data-moment="'+g.time+'" data-ruler="'+g.id+'"';
+        const detail=byEra?rulerLine(g):[g.rank,g.temple?'庙号 '+g.temple:'',g.reign].filter(Boolean).join(' · ');
+        return listRow(jump,when(g.time),g.power+' · '+(byEra?g.reign:g.person),detail+(g.scene?'　局势':''),false,byEra?swatch(g.id):face(g));
+      }).join(''):'';
+    html+=hits('年号与纪年',eras,true)+hits('人物与庙号',people,false);
     if(events.length)html+='<div class="results-label">'+events.length+' 件大事</div>'+events.map(e=>listRow('data-event="'+e.id+'"',dateOf(e),e.title,
       siteName(e.site,e.time,true)+(e.coarse?' · 月份未详':''),e.id===state.event)).join('');
-    list.innerHTML=html;
+    list.innerHTML=html||'<p>未找到记录。可以试试“晋世祖”或“贞观二年”。</p>';
     content.scrollTop=0;
   };
   field.value=term;field.oninput=build;build();
@@ -467,7 +593,7 @@ function openIndex(term=''){
 }
 function openLayers(){
   const opts=[
-    ['territory','政权设色','同一政权共用底色，近色表示部分归附关系。'],
+    ['territory','政权设色',state.at.posts?'西晋用浅红底色，虚线内按驻军或掌政者分色。':'同一政权共用底色，近色表示部分归附关系。'],
     ['divisions','州郡分界','细线划分州、郡与可辨的地理分区。'],
     ['districtNames','州郡名称','放大后可见更多，点选地块查沿革。'],
     ['powers','政权名称','在疆域上直接标出政权与地方势力。'],
@@ -483,22 +609,25 @@ function updateReignTable(){
   const time=moment(Number($('#goto-year').value),Number($('#goto-month').value));
   const table=$('#reign-table');
   if(!Number.isFinite(time)||time<START||time>END){table.replaceChildren();return}
-  const {primary,active}=atlasAt(time),alt=otherCalendars.get(time)||{};
-  const powers=[...new Set([...primary,...active])].filter(p=>reignName(p.id,time));
+  const {primary,active}=time===state.t?state.at:atlasAt(time);
+  const alt=otherCalendars.get(time)||{};
+  const powers=[...new Set([...primary,...active])].filter(p=>p.reign);
   const rows=powers.map(g=>{
     const month=alt[g.id]?.month||asMonth(time);
-    return '<div>'+swatch(g.id)+'<b>'+powerName(g.id,time)+'</b><span>'+reignName(g.id,time)+
-      '<em class="'+(alt[g.id]?'different':'')+'">'+month+'</em></span></div>';
+    const label=g.regnal?'纪年 ':'';
+    return '<div>'+swatch(g.id)+'<b>'+powerName(g.id,time)+'</b><span>'+label+g.reign+
+      '<em class="'+(alt[g.id]?'different':'')+'">'+month+'</em></span>'+
+      (g.person?'<small>'+rulerLine(g)+'</small>':'')+'</div>';
   });
   const note=time===START?'<small>平吴时仍用咸宁，四月改元。史书通称这一年为太康元年。</small>':'';
   table.innerHTML=rows.join('')+note;
 }
 function openDate(){
-  const t=clamp(state.t,START,END);
-  const choices=(y,m)=>F.months.filter(([year],i)=>y===year&&i>=START&&i<=END).map(([,month])=>
+  const t=state.t,first=START;
+  const choices=(y,m)=>F.months.filter(([year],i)=>y===year&&i>=first&&i<=END).map(([,month])=>
     '<option value="'+month+'" '+(month===m?'selected':'')+'>'+nameOfMonth(month)+'</option>').join('');
   const options=choices(yearOf(t),actualMonth(t));
-  openPanel('date','跳转年月','<p>公元 280 年三月 至 628 年四月</p>'+
+  openPanel('date','跳转年月','<p>公元 280 年'+asMonth(first)+' 至 628 年四月</p>'+
     '<form id="goto-date"><div class="date-input"><input type="number" inputmode="numeric" aria-label="年份" id="goto-year" value="'+yearOf(t)+'" required min="280" max="628">年<select id="goto-month" aria-label="月份">'+options+'</select><button type="submit" class="action">前往</button></div></form>'+
     '<small>按晋、南朝、隋唐的月序排列，闰月单列。</small><div id="reign-table" aria-live="polite"></div><h3>常用时点</h3>'+
     [[280,3,'西晋平吴'],[304,10,'汉、成兴起'],[383,10,'秦取寿阳'],[383,11,'淝水逆转'],[439,9,'北魏统一北方'],[505,1,'汉中降魏'],[529,-6,'北魏重返洛阳'],[589,1,'隋平陈'],[618,5,'唐朝建立'],[628,4,'朔方归唐']].map(([y,m,n])=>listRow('data-moment="'+moment(y,m)+'"',when(moment(y,m)),n)).join(''));
@@ -506,7 +635,8 @@ function openDate(){
   $('#goto-date').onsubmit=e=>{
     e.preventDefault();
     const t=moment(+$('#goto-year').value,+$('#goto-month').value);
-    if(!Number.isFinite(t)||t<START||t>END){$('#goto-year').setCustomValidity('请在 280 年三月至 628 年四月之间选择');$('#goto-year').reportValidity();return}
+    if(!Number.isFinite(t)||t<first||t>END){$('#goto-year').setCustomValidity('请在 280 年'+asMonth(first)+'至 628 年四月之间选择');$('#goto-year').reportValidity();return}
+    if(t===state.t){dismiss();return}
     dismiss();seek(t);
   };
   $('#goto-date').oninput=e=>{
@@ -519,21 +649,28 @@ function openDate(){
     updateReignTable();
   };
 }
-function openPowers(power=''){
+function openPowers(power=state.at.primary[0].id){
   const at=state.at,t=state.t;
-  let list=[...at.active];
+  const list=[...new Set([...at.primary,...at.active])];
   if(state.layers.neighbors){
     const others=[...new Set(at.fringe.map(v=>v[2]))].filter(n=>!at.groups.has(n));
     list.push(...others.map(n=>court(n,t)));
   }
   const rows=list.map(g=>{
-    const person=[g.rank,g.person,reignName(g.id,t)].filter(Boolean).join(' ');
-    const brief=g.seat?'治所 · '+siteName(g.seat,t,true):g.ids?'查看辖境':'周边政权';
-    return listRow('data-court="'+g.id+'"','',swatch(g.id)+' '+powerName(g.id,t),
-      [person,brief].filter(Boolean).join('　'),g.id===power,g.person?face(g):'');
+    const title=powerName(g.id,t),live=g.id===power;
+    const brief=g.seat?(g.id==='元颢'&&t===moment(529,4)?'称帝地 · ':'治所 · ')+siteName(g.seat,t,true):g.ids?'查看辖境':'周边政权';
+    const details=[g.rank,g.temple?'庙号 '+g.temple:''].filter(Boolean).join(' · ');
+    const p=byName.get(g.person);
+    const art=p?'<button class="portrait" data-person="'+p.key+'" aria-label="查看'+g.person+'立绘">'+face(g)+'</button>':
+      g.person?face(g):'';
+    return '<div class="court-row'+(live?' live':'')+'">'+art+
+      '<button class="court-info" data-court="'+g.id+'" title="在地图上定位'+title+'">'+
+      '<span class="court-title">'+swatch(g.id)+title+(g.reign?'　'+reignLine(g):'')+'</span>'+
+      (g.person?'<span class="court-name"><b>'+g.person+'</b>'+(details?'<small>'+details+'</small>':'')+'</span>':'')+
+      '<span class="court-location">'+icon('pin')+brief+icon('right')+'</span></button></div>';
   });
   openPanel('powers',when(t)+' · 诸政权',rows.join(''));
-  if(power)content.scrollTop=Math.max(0,($('.list-row.live')?.offsetTop||0)-90);
+  $('.court-row.live')?.scrollIntoView({block:'nearest'});
 }
 function locatePower(id){
   dismiss();const g=state.at.groups.get(id)||court(id,state.t);
@@ -559,12 +696,14 @@ function openRegion(k,site=''){
   const header='<div class="subhead"><span class="tag" style="--swatch:'+ink(owner)+'">'+powerName(owner,state.t)+'</span>'+d.kind+
     '<span class="era">'+when(state.t)+'</span></div>';
   const town=locations.length?'<h4>附近城镇</h4><div class="shortcuts">'+locations.map(p=>'<button data-city="'+p+'">'+siteName(p,state.t)+'</button>').join('')+'</div>':'';
-  const current=g.person?'<p>'+[g.rank,g.person,reignName(g.id,state.t)].filter(Boolean).join(' · ')+(g.seat?'　治所 '+siteName(g.seat,state.t,true):'')+'</p>':'';
+  const current=g.person||g.reign?'<p>'+[rulerLine(g),reignLine(g),g.seat?'治所 '+siteName(g.seat,state.t,true):''].filter(Boolean).join('　')+'</p>':'';
   const scope=district.ids.length>1?'<small>同属'+d.name+'的其他地方可能有不同沿革。</small>':'';
   const recordRows=records.map((e,i)=>listRow('data-history="'+i+'" data-zone="'+k+'"',when(e.time,e.coarse),
       e.power?powerName(e.power,e.time):'暂不设色',e.coarse?'该年内，月份未详':'',isLocal&&here===i,swatch(e.power))).join('');
   const previous=state.scene&&!isLocal?'<p>当前为局势中的中间节点，下表以通史月度结果为准。</p>':'';
-  openPanel('regions',d.name+(name!==d.name?' · '+name:''),header+current+
+  const post=at.posts?.[k];
+  const camp=post?'<h4>'+colorSwatch(post.color)+' '+post.side+post.name+' · '+post.site+'</h4><p>'+post.note+'。</p>':'';
+  openPanel('regions',d.name+(name!==d.name?' · '+name:''),header+current+camp+
     '<p class="note-long">'+divisionNote(k,owner,state.t,d)+'</p><div class="source-line">'+citation(d.src)+'</div>'+
     town+'<h3>'+label+'</h3>'+scope+previous+'<div class="region-list">'+recordRows+'</div>');
 }
@@ -578,19 +717,27 @@ function goRegion(k,t){
 }
 function openGuide(){
   openPanel('about','图说与史料',
-    '<h3>从平吴到平朔方</h3><p>图起于 280 年三月，王濬至建业。晋武帝在四月改元太康。唐建国于 618 年，十年后梁师都覆亡，故止于贞观二年四月。局势「楼船下江东」另回溯到平吴当年的正月。</p>'+
-    '<h3>怎样读时间</h3><p>上方长轴纵览通史，金菱形标出局势，短线标出大事。下方刻度每格一个月，可拖动、点击或滚动。点年月能精确跳转。默认每秒十二个月，遇到大事放慢。空格播放或暂停，左右键走一个月，按住 Shift 走一年。</p>'+
+    '<h3>从平吴到平朔方</h3><p>图起于 280 年三月，王濬至建业。晋武帝在四月改元太康。唐建国于 618 年，十年后梁师都覆亡，故止于贞观二年四月。</p>'+
+    '<h3>十二篇局势</h3><p>播放通史时默认自动进入局势。点「局势」可关闭自动进入或单独选篇。左右键逐幕查看，点「全部节点」查阅路线和史料。《永嘉之祸》从 304 年回看与八王之乱同时发生的五部起兵。玉壁与玄武门附有攻守示意，图中距离与方位不按比例。</p>'+
+    '<h3>随图听乐</h3><p>音乐默认开启，随地图一起播放和暂停。点右上角的音符可静音。通史循环六首主题曲，进入局势后随战局换乐，回到通史时续播原曲。</p>'+
+    '<p class="note-long">'+themes.map(part=>part.title).join(' · ')+'</p>'+
+    '<h3>怎样读时间</h3><p>上方长轴纵览通史，金菱形标出局势，短线标出大事。下方刻度每格一个月，可拖动、点击或滚动。点年月能精确跳转。通史以一倍速播放时，每秒推进六个月。按空格播放或暂停，左右键走一个月，按住 Shift 走一年。</p>'+
     '<p class="note-long">月份采用晋、南朝和隋唐的月序，另列闰月。南北置闰不同的年份，在年月旁对照北方历法的月名，月初相差一两日的情况不换算。年表保留史籍记月，干支日与历表不合时略去日名。能核对到干支日的事件另标日期。只有年份的事在年末汇示，标“月份未详”。同月内的先后在局势节点展开，通史显示月内结果。年内君主频繁更立时，优先列当时的主要执政者。</p>'+
+    '<h3>年号与庙号</h3><p>年号用来纪年，庙号是后世在宗庙中称呼君主的名号。例如司马炎的庙号是世祖，谥号是武皇帝，常称晋武帝。点头像看姓名、通称和庙号。点年月对照同一时期各朝的年号，或在年表查“晋世祖”“贞观二年”。</p>'+
+    '<p class="note-long">即位和改元分别记月。李世民于武德九年八月即位，次年正月才改元贞观。按在位年数计算的日期标作“纪年”。庙号采用后来的定称，未见确证的留空。部分称王的君主也有庙号，详情保留其王号。晋明帝的肃祖从《晋书》，杨广的世祖采用洛阳隋廷所上庙号。</p>'+
+    '<div class="source-line">'+['晋帝','晋元明','晋载记','南史','北史','梁元','唐帝','106','154','164','172','185'].map(k=>citation(k)).join('')+'</div>'+
     '<h3>怎样读地图</h3><p>主色表现实际控制，粗边为政权分界，细线为州郡或地理分区。星标表示主要治所，圆点表示城镇。点地块查该地沿革。侨置、遥领的名号与实际辖地分开处理。未设色的地区不代表无人居住。</p>'+
     '<h3 id="palette">政权设色</h3><div class="palette">'+['西晋 东晋 刘宋 南齐 梁 陈','前秦 后秦 前燕 后赵','北魏 东魏 北齐','西魏 北周 西梁','隋 唐'].map(names=>'<div>'+names.split(' ').map(k=>'<span>'+swatch(k)+k+'</span>').join('')+'</div>').join('')+'</div>'+
     '<p class="note-long">两晋、南朝多用暖红。东魏承接北魏的蓝，西魏和北周用紫。政权并立时优先拉开相邻色块的差别，前秦用青碧，后秦用紫红。色彩用于辨认政权，未按各朝服色复原。</p>'+
     '<div class="shortcuts"><button data-moment="'+moment(389,5)+'">389 年 · 前秦与后秦</button><button data-moment="'+moment(535,1)+'">535 年 · 魏分东西</button></div>'+
     '<p class="note-long">西晋以太康二年十九州图为开场近照。南北朝州郡变动频繁，图中按主要治所与山河概括辖境。标“代表州”“代表郡”的区域有合并，标“地域”的地方只示地理范围。隋大业改郡、唐贞观分道后换用相应层次。唐初十道表示地理与巡察范围。</p>'+
-    '<p class="note-long">行军线连接主要方向与节点，沿线不等于占领。部队人数沿用史书口径。军旗与冠服剪影用来辨识阵营和时代。</p>'+
+    '<p class="note-long">行军线连接主要方向与节点，沿线不等于占领。部队人数沿用史书口径。军旗用来辨识阵营。</p>'+
+    '<h3>人物画卷</h3><p>点彩色头像看画作、小传和出处，用左右键翻页。画作取材于人物生平，画中人的位置有时与战场相隔千里。没有专属立绘的君主沿用冠服剪影。也可以在大事年表按姓名查找。</p>'+
+    '<button class="related" data-gallery="">浏览全卷 · '+F.portraits.length+' 人'+icon('right')+'</button>'+
     '<h3>核对史料</h3><p>通史与局势逐条链接所据史籍。州郡沿革参照地理志、中国历史地图集与复旦大学历史地名资料，河道依历史流向简化。打开原文需要联网。</p>'+
     '<div class="source-line">'+['历表','南北历','年号','地图三','地图四','南北图','晋上','晋下','晋注','宋志','湘州','魏志','隋志','隋中','隋下','唐志','江州','郢州','河道','81','105','177','192'].map(k=>citation(k)).join('')+'</div>'+
     '<h3>底图与制作</h3><p>地形、岸线及水系基于 <a href="https://www.naturalearthdata.com/about/terms-of-use/" target="_blank" rel="noopener">Natural Earth</a>，校绘古河道与岸线。周边政权部分轮廓取自 James Bennett 等的 <a href="https://github.com/Seshat-Global-History-Databank/cliopatria" target="_blank" rel="noopener">Cliopatria</a>，经裁剪、投影、时段调整和简化，按<a href="https://creativecommons.org/licenses/by/4.0/deed.zh-hans" target="_blank" rel="noopener">署名 4.0 国际许可</a>使用。</p>'+
-    '<p class="note-long">标题与部分题字使用马善政楷书，正文使用思源宋体系的 Noto Serif SC。字库均按开放字体许可进行节选。人物、画卷为生成插画，器乐配乐在本机合成。</p>');
+    '<p class="note-long">标题与部分题字使用马善政楷书，正文使用思源宋体系的 Noto Serif SC。字库均按开放字体许可进行节选。人物、画卷为生成插画。</p>');
 }
 const panels={scenes:openScenes,index:openIndex,layers:openLayers,powers:openPowers,about:openGuide};
 function hideSpeed(){
@@ -611,7 +758,10 @@ function clicked(e){
   if(d.event!=null)selectEvent(+d.event,true);
   if(d.view!=null)chart.seekView(+d.view);
   if(d.power)openPowers(d.power);
+  if(d.person)openPortrait(d.person);
+  if(d.gallery!=null)openGallery(d.gallery);
   if(d.court)locatePower(d.court);
+  if(d.base){pause();chart.focusSite(d.base);notify(b.title)}
   if(d.city){dismiss();chart.focusSite(d.city);notify(siteName(d.city,state.t,true)+' · '+when(state.t))}
   if(d.region){
     dismiss();const [x,y]=F.cells[d.region];chart.setPreset(null);
@@ -624,6 +774,7 @@ function clicked(e){
   if(d.moment!=null){
     const example=panel.open&&panel.dataset.view==='about';
     dismiss();seek(+d.moment);
+    if(d.ruler&&!state.at.primary.some(g=>g.id===d.ruler))openPowers(d.ruler);
     if(example)chart.seekView(0);
   }
   if(d.speed)chooseSpeed(Number(d.speed));
@@ -651,25 +802,22 @@ function bind(){
     speedOpen=!speedOpen;
     $('#speed-list').hidden=!speedOpen;$('#speed').setAttribute('aria-expanded',speedOpen);
   };
-  $('#adaptive').onclick=()=>{
-    state.adaptive=!state.adaptive;
-    state.hold=0;updateButtons();
-    notify(state.adaptive?'播放到大事时自动放慢':'匀速播放 · 1 倍时每秒十二个月');
-  };
   $('#year-track').oninput=e=>seek(Number(e.target.value));
   monthGestures();
   $('#close').onclick=dismiss;
   $('#exit').onclick=()=>leaveScene(false);
   $('#step-list').onclick=openBeats;
   $('#skip').onclick=skipIntro;
+  $('#field-sketch').ontoggle=()=>{
+    if(state.scene&&!$('#field-sketch').hidden){chart.offset();chart.request(true)}
+  };
   $$('.open-date').forEach(b=>b.onclick=openDate);
-  $('#audio').onclick=async()=>{
-    try{
-      const on=await soundtrack.toggle(),b=$('#audio');
-      b.innerHTML=icon(on?'music':'soundoff');
-      b.title=on?'关闭配乐':'开启配乐';b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',on);
-      notify(on?'配乐已开启 · 随时代与局势切换':'配乐已关闭');
-    }catch{notify('当前浏览器无法播放配乐')}
+  welcome.onclick=dismissWelcome;
+  $('#audio').onclick=()=>{
+    soundtrack.setEnabled(!soundtrack.enabled);
+    if(!welcome.hidden)return dismissWelcome();
+    if(!soundtrack.enabled)notify('配乐已关闭');
+    else if(!state.playing)notify('配乐已开启，播放地图时响起');
   };
   if(!document.fullscreenEnabled)$('#full').hidden=true;
   $('#full').onclick=async()=>{
@@ -692,7 +840,11 @@ function bind(){
   content.onchange=e=>{
     const key=e.target.dataset.setting;
     if(!key)return;
-    if(key==='auto'){state.autoScene=e.target.checked;return}
+    if(key==='auto'){
+      state.autoScene=e.target.checked;
+      if(!state.autoScene&&state.bridge){state.bridge=null;soundtrack.select(null,0,null)}
+      return;
+    }
     state.layers[key]=e.target.checked;
     if(key==='districtNames'&&state.layers[key]){
       state.layers.divisions=true;$('[data-setting="divisions"]').checked=true;
@@ -704,7 +856,21 @@ function bind(){
     if(speedOpen&&!e.target.closest('#speed,#speed-list'))hideSpeed();
   });
   document.addEventListener('keydown',e=>{
-    if(panel.open||e.ctrlKey||e.altKey||e.metaKey)return;
+    if(e.ctrlKey||e.altKey||e.metaKey)return;
+    if(!welcome.hidden){
+      if(['Escape','Enter',' ','Tab'].includes(e.key)){
+        if(e.key!=='Tab')e.preventDefault();
+        dismissWelcome();
+      }
+      return;
+    }
+    if(panel.open&&panel.dataset.view==='portrait'&&['ArrowLeft','ArrowRight'].includes(e.key)){
+      e.preventDefault();
+      const nav=$$('.folio-nav button');
+      nav[e.key==='ArrowLeft'?0:2].click();
+      return;
+    }
+    if(panel.open)return;
     if(e.key==='Escape'){
       if(speedOpen)hideSpeed();else if(state.intro)skipIntro();
       else if(state.scene)leaveScene(false);else{chart.spot='';chart.site='';chart.request()}
@@ -721,13 +887,22 @@ function bind(){
       else seek(e.key==='Home'?START:END);
     }
   });
-  window.addEventListener('resize',()=>requestAnimationFrame(()=>{drawTime();legendKey='';updateLegend()}));
+  window.addEventListener('resize',()=>requestAnimationFrame(()=>{drawTime();centerBeat();legendKey='';updateLegend()}));
   document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
 }
-function showLinkedPalette(){
+function showLinkedPanel(){
+  if(!welcome.hidden)return;
+  if(location.hash==='#scenes')return openScenes();
+  if(location.hash==='#portraits')return openGallery();
+  if(location.hash.startsWith('#portrait-'))return openPortrait(location.hash.slice(10));
   if(location.hash!=='#palette')return;
   openGuide();
   $('#palette').scrollIntoView({block:'start'});
+}
+function dismissWelcome(){
+  welcome.hidden=true;
+  updateMusic(null);
+  showLinkedPanel();
 }
 function start(){
   bind();updateButtons();
@@ -736,8 +911,10 @@ function start(){
   const scene=sceneDefs.find(d=>d.key===params.get('scene'));
   const m=clamp(Math.floor(Math.abs(month)),1,12);
   const slot=params.get('leap')==='1'||month<0?moment(year,-m):null;
-  const time=Number.isInteger(year)&&year>=280&&year<=628?clamp(slot??moment(year,m),START,END):START;
-  state.clock=time;changeMonth(time);chart.init();
+  const linkedTitle=params.get('event');
+  const linkedEvent=linkedTitle&&F.events.find(e=>e.title===linkedTitle);
+  const time=linkedEvent?.time??(Number.isInteger(year)&&year>=280&&year<=628?clamp(slot??moment(year,m),START,END):START);
+  state.clock=time;changeMonth(time,linkedEvent?.id);chart.init();
   if(scene){
     enterScene(scene,false,false);
     const beat=Number(params.get('beat'))||1;
@@ -747,8 +924,8 @@ function start(){
     if(index>=0)chart.seekView(index,false);
   }
   updateButtons();
-  showLinkedPalette();
-  window.addEventListener('hashchange',showLinkedPalette);
-  document.fonts.ready.then(()=>{chart.request(true);drawTime()});
+  welcome.focus({preventScroll:true});
+  window.addEventListener('hashchange',showLinkedPanel);
+  document.fonts.ready.then(()=>{chart.request(true);drawTime();centerBeat()});
 }
 start();

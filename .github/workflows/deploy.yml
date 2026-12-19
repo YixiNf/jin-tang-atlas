@@ -71,7 +71,7 @@ jobs:
           fi
           python3 tools/build.py
           if ! git diff --quiet -- index.html; then
-            echo "::error::源码与离线版不一致。请重新构建并提交 index.html。"
+            echo "::error::源码与首页不一致。请重新构建并提交 index.html。"
             exit 1
           fi
           mkdir -p "$RUNNER_TEMP/site"
@@ -79,6 +79,14 @@ jobs:
           hash=$(sha256sum index.html | cut -d' ' -f1)
           jq -cn --arg version "$VERSION" --arg commit "$commit" --arg hash "$hash" \
             '{version:$version,commit:$commit,indexSha256:$hash}' > "$RUNNER_TEMP/site/version.json"
+          # Older tags use one self-contained file for both destinations.
+          if [[ -f jin-tang-atlas-offline.html ]]; then
+            mkdir -p "$RUNNER_TEMP/site/assets"
+            cp -R assets/music "$RUNNER_TEMP/site/assets/"
+            offline=$(sha256sum jin-tang-atlas-offline.html | cut -d' ' -f1)
+            jq -c --arg hash "$offline" '. + {offlineSha256:$hash}' "$RUNNER_TEMP/site/version.json" > "$RUNNER_TEMP/manifest.json"
+            mv "$RUNNER_TEMP/manifest.json" "$RUNNER_TEMP/site/version.json"
+          fi
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "manifest=$(cat "$RUNNER_TEMP/site/version.json")" >> "$GITHUB_OUTPUT"
           echo "[$VERSION · $commit]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$commit)" >> "$GITHUB_STEP_SUMMARY"
@@ -108,9 +116,14 @@ jobs:
         shell: bash
         run: |
           commit=$(jq -r .commit <<< "$MANIFEST")
-          hash=$(jq -r .indexSha256 <<< "$MANIFEST")
+          hash=$(jq -r '.offlineSha256 // .indexSha256' <<< "$MANIFEST")
           file="jin-tang-atlas-$VERSION.html"
-          cp index.html "$file"
+          if jq -e '.offlineSha256' <<< "$MANIFEST" >/dev/null; then
+            python3 tools/build.py
+            mv jin-tang-atlas-offline.html "$file"
+          else
+            cp index.html "$file"
+          fi
           printf '%s  %s\n' "$hash" "$file" | sha256sum --check
           printf '%s\n' "$MANIFEST" > version.json
           if [[ "$CREATE_TAG" == true ]] && ! gh api "repos/$GH_REPO/git/ref/tags/$VERSION" --silent; then
@@ -164,7 +177,7 @@ jobs:
                [[ "$(cat version.json)" == "$MANIFEST" ]] &&
                curl -fsSL --max-time 25 "$site/?verify=$check" -o index.html &&
                printf '%s  index.html\n' "$hash" | sha256sum --check; then
-              echo "[在线地图]($site/) 已核对 $VERSION，首页与离线版一致。" >> "$GITHUB_STEP_SUMMARY"
+              echo "[在线地图]($site/) 已核对 $VERSION，首页与本次构建一致。" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             sleep 8

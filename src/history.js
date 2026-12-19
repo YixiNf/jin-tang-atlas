@@ -39,10 +39,13 @@ function ordinalYear(n){
   const digits='〇一二三四五六七八九';
   return (n>=20?digits[Math.floor(n/10)]:'')+(n>=10?'十':'')+(n%10?digits[n%10]:'')+'年';
 }
-function reignName(k,t) {
-  const value=F.reigns[k]?.findLast(([start])=>start<=t);
-  const year=otherCalendars.get(t)?.[k]?.year??yearOf(t);
-  return value?.[1]?value[1]+ordinalYear(year-value[2]+1):'';
+function reignAt(k,t) {
+  const entry=F.reigns[k]?.findLast(([start])=>start<=t);
+  if(!entry?.[1])return {era:'',reign:'',regnal:false};
+  const [,raw,first]=entry,regnal=raw.startsWith('~');
+  const era=regnal?raw.slice(1):raw;
+  const year=otherCalendars.get(Math.floor(t))?.[k]?.year??yearOf(t);
+  return {era,reign:era+ordinalYear(year-first+1),regnal};
 }
 const when = (t,coarse=false,day='') => yearOf(t)+'年'+(coarse?'':asMonth(t)+day);
 const dateOf = e => when(e.time,e.coarse,e.day);
@@ -68,10 +71,13 @@ function eraAt(t){
   return Math.max(0,eras.findLastIndex(e=>e[0]<=t));
 }
 const ink = name => F.courts[name]?.[0] || '#776349';
-const siteLabels={};
+const siteLabels={},sitePositions={};
 for (const [key,site] of Object.entries(F.sites)) {
   siteLabels[key]=Object.entries(site[4]).map(([k,label])=>[+k,label]);
+  sitePositions[key]=[[START,site.slice(0,2)]];
+  for(const [y,m,x,z] of site[5]||[])sitePositions[key].push([moment(y,m),[x,z]]);
 }
+const sitePoint=(key,t)=>pick(sitePositions[key],t);
 function siteName(key,t,all=false) {
   let label=pick(siteLabels[key]||[],yearOf(t)) || key;
   if(key==='长安'&&t>=moment(583,3)&&t<moment(618,5))label='大兴';
@@ -85,8 +91,9 @@ function siteName(key,t,all=false) {
   return label==='-'?(all?key:''):label;
 }
 const authorityNames={
+  建明魏廷:'魏 · 长子',蜀梁:'梁 · 蜀中',晋阳齐廷:'齐 · 晋阳',
   元颢:'元颢魏廷',后凉军:'吕光军',刘显:'刘显部',张平:'并州张氏',杜洪:'杜洪部',苻健:'苻健军',靳准:'靳准部',
-  王郑:'郑',越王隋廷:'隋 · 洛阳',汉:'汉赵',夏:'胡夏',晋室余部:'晋室余部',
+  周成:'周成军',王郑:'郑',越王隋廷:'隋 · 洛阳',汉:'汉赵',夏:'胡夏',晋室余部:'晋室余部',
   瓦岗:'瓦岗军',段部:'段氏鲜卑',段齐:'段齐',石勒:'石勒部',北凉:'北凉',李渊:'李渊军',
   孙恩:'孙恩军',窦建德:'夏 · 窦建德',萧铣:'梁 · 萧铣',梁师都:'梁 · 朔方',
   萧庄:'梁 · 王琳',薛举:'西秦 · 薛氏',成汉:'成汉',高欢:'高欢军',侯景:'侯景军',
@@ -94,6 +101,9 @@ const authorityNames={
 };
 function powerName(k,t) {
   if(k==='北魏'&&t>=moment(534,7)&&t<moment(534,10))return '洛阳魏廷';
+  if(k==='高欢'&&t>=moment(531,10)&&t<moment(532,4))return '魏 · 信都';
+  if(k==='李渊'&&t>=moment(617,11)&&t<moment(618,5))return '隋 · 长安';
+  if(k==='李贲'&&t>=moment(544,1))return '万春';
   if(k==='侯景'&&t>=moment(551,11))return '侯汉';
   if(k==='窦建德'&&t<moment(618,11))return '窦建德';
   if(k==='萧铣'&&t<moment(618,4))return '萧铣';
@@ -102,9 +112,53 @@ function powerName(k,t) {
   return authorityNames[k]||k;
 }
 const SOURCES={
+  '周武':['《周书》武帝纪下','周書/卷06'],
+  '周韦':['《周书》韦孝宽传','周書/卷31'],
+  '隋杨':['《隋书》杨素传','隋書/卷48'],
+  '隋将':['《隋书》韩擒虎、贺若弼传','隋書/卷52'],
+  '陈后':['《陈书》后主纪','陳書/卷6'],
+  '隋冼':['《隋书》谯国夫人传','隋書/卷80'],
+  '唐密':['《新唐书》李密传','新唐書/卷084'],
+  '唐窦':['《新唐书》窦建德传','新唐書/卷085'],
+  '梁韦':['《梁书》韦叡传','梁書/卷12'],
+  '梁陈':['《梁书》陈庆之传','梁書/卷32'],
+  '北欢':['《北史》齐本纪上','北史/卷006'],
+  '北洋':['《北史》齐本纪中','北史/卷007'],
+  '周独':['《周书》独孤信传','周書/卷16'],
+  '梁侯':['《梁书》侯景传','梁書/卷56'],
+  '陈武':['《陈书》高祖纪上','陳書/卷1'],
+  '晋桓玄':['《晋书》桓玄传','晉書/卷099'],
+  '晋夏':['《晋书》赫连勃勃载记','晉書/卷130'],
+  '晋吕':['《晋书》吕光载记','晉書/卷122'],
+  '宋王':['《宋书》王镇恶传','宋書/卷45'],
+  '宋文':['《宋书》文帝纪','宋書/卷5'],
+  '晋燕':['《晋书》慕容皝载记','晉書/卷109'],
+  '晋桓':['《晋书》桓温传','晉書/卷098'],
+  '晋冉':['《晋书》石季龙载记下','晉書/卷107'],
+  '晋猛':['《晋书》王猛传','晉書/卷114'],
+  '晋谢':['《晋书》谢安、谢玄传','晉書/卷079'],
+  '晋刘牢':['《晋书》刘牢之传','晉書/卷084'],
+  '晋李雄':['《晋书》李雄载记','晉書/卷121'],
+  '晋刘渊':['《晋书》刘元海载记','晉書/卷101'],
+  '晋王导':['《晋书》王导传','晉書/卷065'],
+  '晋怀愍':['《晋书》怀帝、愍帝纪','晉書/卷005'],
+  '晋石':['《晋书》石勒载记上','晉書/卷104'],
+  '晋祖':['《晋书》刘琨、祖逖传','晉書/卷062'],
+  '晋王濬':['《晋书》王濬传','晉書/卷042'],
+  '晋惠':['《晋书》惠帝纪','晉書/卷004'],
+  '晋嵇':['《晋书》嵇绍传','晉書/卷089'],
+  '晋贾':['《晋书》惠贾皇后传','晉書/卷031'],
+  '晋张':['《晋书》张轨传','晉書/卷086'],
   '历表':['历史历表 · 公历和农历日期对照','https://ytliu0.github.io/ChineseCalendar/index_simp.html'],
   '南北历':['南北朝朔闰异同表','https://ytliu0.github.io/ChineseCalendar/NorthSouth_calendars_simp.html'],
   '年号':['中国历史纪年表','https://ytliu0.github.io/ChineseCalendar/era_names_simp.html'],
+  '晋帝':['《晋书》武帝纪','晉書/卷003'],
+  '晋元明':['《晋书》元帝、明帝纪','晉書/卷006'],
+  '晋载记':['《晋书》苻坚载记下','晉書/卷114'],
+  '南史':['《南史》宋本纪上','南史/卷01'],
+  '北史':['《北史》魏本纪第三','北史/卷003'],
+  '唐帝':['《新唐书》太宗本纪','新唐書/卷002'],
+  '梁元':['《梁书》元帝纪','梁書/卷05'],
   '通典':['《通典》卷一八一 · 州郡','通典/卷181'],
   '晋上':['《晋书》卷十四 · 地理志上','晉書/卷014'],
   '晋下':['《晋书》卷十五 · 地理志下','晉書/卷015'],
@@ -145,11 +199,60 @@ for(const [time,patch,rough] of F.changes) {
 F.events.forEach((e,i)=>e.id=i);
 const primaryOrder='西晋 晋室余部 东晋 桓楚 刘宋 南齐 梁 陈 唐 隋 李渊 北魏 东魏 西魏 关中魏廷 北齐 北周 前秦 后赵 汉 前赵 前燕 后燕 后秦 夏 代 北凉 前凉 成汉 西凉 高句丽'.split(' ');
 const succession='西晋 晋室余部 东晋 桓楚 刘宋 南齐 梁 陈 北魏 东魏 西魏 关中魏廷 北齐 北周 隋 唐'.split(' ');
-const southern=new Set('晋室余部 东晋 桓楚 刘宋 南齐 梁 陈 萧庄 西梁'.split(' '));
-function court(k,t){
+const southern=new Set('晋室余部 东晋 桓楚 刘宋 南齐 梁 陈 萧庄 西梁 蜀梁'.split(' '));
+function court(k,t,asOf=t){
   const [color,portrait,towns,kings]=F.courts[k];
-  const [person,rank='']=pick(kings,t).split('/');
-  return {id:k,color,portrait,seat:pick(towns,t),person,rank};
+  const [person,rank='',temple='']=pick(kings,asOf).split('/');
+  return {id:k,color,portrait,seat:pick(towns,t),person,rank,temple,...reignAt(k,asOf)};
+}
+const houses={西晋:'晋',东晋:'晋',刘宋:'宋',南齐:'齐',北齐:'齐',北魏:'魏',北周:'周',前秦:'秦',后秦:'秦',前燕:'燕',后燕:'燕',南燕:'燕',后赵:'赵'};
+function templeTitle(g){
+  return g.temple?(houses[g.id]||g.id)+g.temple:'';
+}
+// Only index dates on which the ruler and the realm are visible together.
+// A change of emperor can split a single era year into two results.
+let chronicleIndex;
+function searchCourts(q){
+  if(!chronicleIndex){
+    chronicleIndex=[];
+    const seen=new Set();
+    function add(g,time,scene='',beat=0){
+      const key=[g.id,g.person,g.rank,g.temple,g.reign].join('/');
+      if(seen.has(key)||!g.person&&!g.reign)return;
+      seen.add(key);
+      const {id}=g,power=powerName(id,time);
+      const names=[g.person,g.rank,templeTitle(g),power+g.temple,power+g.person,power+g.rank];
+      if(houses[id]&&g.rank.startsWith(houses[id]))names.push(id+g.rank.slice(houses[id].length));
+      chronicleIndex.push({...g,time,power,names,scene,beat});
+    }
+    for(const [i,change] of changes.entries()){
+      const end=changes[i+1]?.time??END+1;
+      for(const id of new Set(Object.values(change.owners))){
+        if(!id)continue;
+        for(let time=Math.max(START,change.time);time<end&&time<=END;time++){
+          add(court(id,time),time);
+        }
+      }
+    }
+    // Include reigns that appear between the monthly snapshots.
+    for(const s of sceneDefs)for(const [i,b] of s.beats.entries()){
+      const at=chapterAt(s,i);
+      for(const g of at.primary)add(g,b.time,s.key,i);
+    }
+    chronicleIndex.sort((a,b)=>a.time-b.time);
+  }
+  const people=new Map(),eras=new Map();
+  for(const g of chronicleIndex){
+    const key=[g.person||g.id,g.rank,g.temple].join('/');
+    if(g.person&&!people.has(key)&&g.names.some(s=>s.includes(q)))people.set(key,g);
+    if(!g.reign)continue;
+    const prefix=[g.power,g.person,templeTitle(g)].find(s=>s&&q.startsWith(s)&&q.length>s.length);
+    const term=prefix?q.slice(prefix.length):q;
+    if(!g.reign.startsWith(term))continue;
+    const match=key+'/'+(g.era.startsWith(term)?g.era:g.reign);
+    if(!eras.has(match))eras.set(match,g);
+  }
+  return {people:[...people.values()],eras:[...eras.values()]};
 }
 function positionKey(k) {
   const rank=primaryOrder.indexOf(k);
@@ -214,7 +317,7 @@ function division(k,owner,t) {
     if(name==='闽中')kind='地域';
   } else if(owner==='北魏'&&k==='代北'&&t>=moment(398,7)){
     name=t<moment(494,10)?'司州':'恒州';kind='州域';src='魏志';
-  } else if(inSet(owner,'北魏 东魏 西魏 关中魏廷 北齐 北周 元颢')&&t>=moment(494,10)&&(north!=='-'||k==='钟离'&&y>=550)){
+  } else if(inSet(owner,'北魏 东魏 西魏 关中魏廷 北齐 北周 元颢 建明魏廷 晋阳齐廷')&&t>=moment(494,10)&&(north!=='-'||k==='钟离'&&y>=550)){
     name=north;kind='代表州';src=y<535?'魏志':'南北图';
     if(y>=534&&k==='洛阳')name='洛州';
     if(k==='邺魏'&&y>=534)name='司州';
@@ -275,9 +378,10 @@ function divisionNote(k,owner,t,d) {
   return '本图以实土为主。在同一片土地上侨置或遥领的州郡，不重复着色。';
 }
 const stateCache=new Map();
-function atlasAt(t,patch=null) {
+function atlasAt(t,patch=null,priorCourts=[]) {
   const key=Math.floor(t);
-  if(!patch&&stateCache.has(key))return stateCache.get(key);
+  const cacheable=!patch&&!priorCourts.length;
+  if(cacheable&&stateCache.has(key))return stateCache.get(key);
   const change=changes[atOrBefore(changes,t)];
   const owners=patch?{...change.owners,...patch}:change.owners;
   const groups=new Map(),districts=new Map(),areas={};
@@ -285,7 +389,7 @@ function atlasAt(t,patch=null) {
     if(!name)continue;
     const item=division(id,name,t);
     areas[id]=item;
-    if(!groups.has(name))groups.set(name,{...court(name,t),ids:[],size:0});
+    if(!groups.has(name))groups.set(name,{...court(name,t,priorCourts.includes(name)?t-1:t),ids:[],size:0});
     const group=groups.get(name);
     group.ids.push(id);group.size+=F.cells[id][2];
     if(!districts.has(item.key))districts.set(item.key,{...item,owner:name,ids:[]});
@@ -297,16 +401,22 @@ function atlasAt(t,patch=null) {
     return b.size-a.size;
   });
   const labels=active.filter(g=>g.person&&g.id!=='高句丽');
-  const primary=labels.filter(g=>succession.includes(g.id));
+  const primary=labels.filter(g=>succession.includes(g.id)).sort((a,b)=>positionKey(a.id)-positionKey(b.id));
+  // 元颢在睢阳城南受号，次月才克城。四月列其年号，不提前改涂梁郡。
+  if(t===moment(529,4))primary.push(court('元颢',t));
+  if(t>=moment(617,11)&&t<moment(618,5)&&groups.has('李渊'))primary.push(groups.get('李渊'));
+  for(const id of ['元颢','建明魏廷','高欢','蜀梁','越王隋廷']){
+    const rival=groups.get(id);
+    if(rival?.reign&&primary.length<3)primary.push(rival);
+  }
   if(!primary.length&&labels.length)primary.push(labels[0]);
-  if(t>=moment(618,3)&&t<moment(618,5)&&groups.has('李渊')){primary.length=0;primary.push(groups.get('李渊'))}
   if(t>=moment(304,10)&&t<moment(420,6)&&primary.length<2){
     const candidates=t<moment(319,11)?['汉','前赵']:t<moment(350,-2)?['后赵','前赵']:t<moment(386,4)?['前秦','冉魏','前燕']:['北魏','后秦'];
     const other=candidates.map(n=>groups.get(n)).find(g=>g&&g.person);
     if(other&&!primary.includes(other))primary.push(other);
   }
   const out={owners,areas,groups,districts,active,primary:primary.filter(Boolean).slice(0,3),fringe:F.other.filter(p=>yearOf(t)>=p[0]&&yearOf(t)<=p[1])};
-  if(!patch){
+  if(cacheable){
     if(stateCache.size>34)stateCache.delete(stateCache.keys().next().value);
     stateCache.set(key,out);
   }

@@ -1,0 +1,17 @@
+# 标识｜音频文件名（省略 .m4a）｜曲名｜全曲响度 LUFS｜起音秒｜尾声秒
+# LoopTheme 按下列顺序循环。保留提供的文件名，显示名另列。
+dynasty|LoopTheme/Dynasty|Dynasty|-17.68|12|204
+calm|LoopTheme/TheCalmBeforeTheStorm|The Calm Before the Storm|-17.67|0.3|120
+division|LoopTheme/Division|Division|-17.04|0.3|131
+winds|LoopTheme/BitterWinds|Bitter Winds|-16.13|0.3|124
+kingdoms|LoopTheme/ThreeKingdoms|Three Kingdoms|-14.64|4|190
+heaven|LoopTheme/MadateOfHeaven|Mandate of Heaven|-18.86|3|140
+
+beijia|悲笳|悲笳|-14.37|103|290
+han|汉风|汉风|-9.38|23|190
+cello|卧虎藏龙-马友友|卧虎藏龙 · 马友友|-21.46|2|361
+spring|敬属春山|敬属春山|-7.32|7|168
+steppe|草原残梦|草原残梦|-8.73|4|166
+guangfu|广府春秋|广府春秋|-12.29|83|177
+chile|敕勒川|敕勒川|-9.21|0.3|193
+xian|Xian-Antti Martikainen|Xian · Antti Martikainen|-15.35|81|265
